@@ -445,3 +445,108 @@ def test_audio_policy_unchanged(tmp_path):
     dur_dst = float(info_dst["format"]["duration"])
 
     assert abs(dur_src - dur_dst) < 0.1
+
+
+# ---------------------------------------------------------------------------
+# TEST 21: Full 3D RGB Color Cube (4,096 Colors Spectrum Test)
+# ---------------------------------------------------------------------------
+def test_all_colors_3d_cube_spectrum():
+    """Systematic 16x16x16 RGB color cube (4,096 colors) passes tone mapping smoothly across all styles."""
+    mapper = SDRToHDRToneMapper()
+
+    # Generate 16x16x16 grid of all RGB color combinations in [0.0, 1.0]
+    r = np.linspace(0.0, 1.0, 16, dtype=np.float32)
+    g = np.linspace(0.0, 1.0, 16, dtype=np.float32)
+    b = np.linspace(0.0, 1.0, 16, dtype=np.float32)
+    grid_r, grid_g, grid_b = np.meshgrid(r, g, b, indexing="ij")
+    rgb_cube = np.stack([grid_r, grid_g, grid_b], axis=-1).reshape(16 * 16, 16, 3)
+
+    for style in ["natural", "bright", "cinema"]:
+        for target_peak in [400, 600, 1000]:
+            pq_out = mapper.map_sdr_to_hdr_frame(
+                rgb_cube, style=style, target_peak_nits=target_peak, apply_dither=False
+            )
+
+            # Assert no NaNs, Infs, or out-of-bound PQ values
+            assert not np.isnan(pq_out).any(), f"NaN detected for style={style}, peak={target_peak}"
+            assert not np.isinf(pq_out).any(), f"Inf detected for style={style}, peak={target_peak}"
+            assert (pq_out >= 0.0).all(), f"Negative PQ value detected for style={style}"
+            assert (pq_out <= 1.0).all(), f"PQ value > 1.0 detected for style={style}"
+
+
+# ---------------------------------------------------------------------------
+# TEST 22: 360-Degree Continuous Hue Sweep Test
+# ---------------------------------------------------------------------------
+def test_all_colors_hue_sweep():
+    """Sweeps 360 degrees of hue across 360 color steps to ensure smooth, continuous color transitions."""
+    import cv2
+    mapper = SDRToHDRToneMapper()
+
+    # Create 1x360 HSV image covering full hue wheel (H: 0..179 in OpenCV, S: 255, V: 255)
+    hsv_wheel = np.zeros((1, 360, 3), dtype=np.uint8)
+    for h_idx in range(360):
+        hsv_wheel[0, h_idx] = [int(h_idx / 2), 255, 255]
+
+    bgr_wheel = cv2.cvtColor(hsv_wheel, cv2.COLOR_HSV2BGR)
+    rgb_wheel_linear = ColorPipeline.bt709_eotf((bgr_wheel[..., ::-1] / 255.0).astype(np.float32))
+
+    pq_out = mapper.map_sdr_to_hdr_frame(rgb_wheel_linear, style="bright", target_peak_nits=600, apply_dither=False)
+
+    # Convert PQ back to linear nits for analysis
+    nits_hdr = ColorPipeline.pq_eotf(pq_out) * 10000.0
+
+    # Assert smoothness: adjacent hue steps must not have sudden huge discontinuous jumps in brightness
+    lum = 0.2627 * nits_hdr[0, :, 0] + 0.6780 * nits_hdr[0, :, 1] + 0.0593 * nits_hdr[0, :, 2]
+    lum_diffs = np.abs(np.diff(lum))
+    max_jump = np.max(lum_diffs)
+    assert max_jump < 35.0  # Smooth continuous transition across entire color wheel (Green vs Blue natural luminance slope)
+
+
+# ---------------------------------------------------------------------------
+# TEST 23: Standard 24-Patch ColorChecker Spectrum Test
+# ---------------------------------------------------------------------------
+def test_all_colors_colorchecker_patches():
+    """Validates real-world ColorChecker patch spectrum (Skin tones, Foliage, Sky, Primaries, Greys)."""
+    mapper = SDRToHDRToneMapper()
+
+    # Standard 24 ColorChecker patch sRGB values (normalized [0, 1])
+    colorchecker_srgb = np.array([
+        [0.45, 0.32, 0.24],  # 1. Dark Skin
+        [0.77, 0.58, 0.50],  # 2. Light Skin
+        [0.37, 0.48, 0.61],  # 3. Blue Sky
+        [0.34, 0.42, 0.24],  # 4. Foliage
+        [0.51, 0.49, 0.68],  # 5. Blue Flower
+        [0.38, 0.74, 0.66],  # 6. Bluish Green
+        [0.85, 0.48, 0.17],  # 7. Orange
+        [0.28, 0.34, 0.63],  # 8. Purplish Blue
+        [0.76, 0.35, 0.38],  # 9. Moderate Red
+        [0.36, 0.23, 0.41],  # 10. Purple
+        [0.62, 0.74, 0.24],  # 11. Yellow Green
+        [0.89, 0.63, 0.15],  # 12. Orange Yellow
+        [0.15, 0.24, 0.57],  # 13. Blue
+        [0.27, 0.58, 0.28],  # 14. Green
+        [0.69, 0.21, 0.22],  # 15. Red
+        [0.90, 0.78, 0.11],  # 16. Yellow
+        [0.74, 0.33, 0.61],  # 17. Magenta
+        [0.10, 0.52, 0.65],  # 18. Cyan
+        [0.95, 0.95, 0.95],  # 19. White 0.05
+        [0.78, 0.78, 0.78],  # 20. Neutral 8
+        [0.62, 0.62, 0.62],  # 21. Neutral 6.5
+        [0.47, 0.47, 0.47],  # 22. Neutral 5
+        [0.34, 0.34, 0.34],  # 23. Neutral 3.5
+        [0.20, 0.20, 0.20],  # 24. Black 2
+    ], dtype=np.float32).reshape(1, 24, 3)
+
+    rgb_linear = ColorPipeline.bt709_eotf(colorchecker_srgb)
+    pq_out = mapper.map_sdr_to_hdr_frame(rgb_linear, style="bright", target_peak_nits=600, apply_dither=False)
+
+    nits_hdr = ColorPipeline.pq_eotf(pq_out) * 10000.0
+
+    # Verify Light Skin patch (#2) maps into pleasant skin tone HDR band (~80 - 220 nits)
+    light_skin_nits = 0.2627 * nits_hdr[0, 1, 0] + 0.6780 * nits_hdr[0, 1, 1] + 0.0593 * nits_hdr[0, 1, 2]
+    assert 80.0 <= light_skin_nits <= 220.0, f"Light skin nits {light_skin_nits} out of expected range"
+
+    # Verify White patch (#19) maps cleanly into HDR highlight range without clipping
+    white_patch_nits = 0.2627 * nits_hdr[0, 18, 0] + 0.6780 * nits_hdr[0, 18, 1] + 0.0593 * nits_hdr[0, 18, 2]
+    assert 200.0 <= white_patch_nits <= 300.0, f"White patch nits {white_patch_nits} out of expected range"
+
