@@ -158,3 +158,4 @@ class QualityPresetEngine:
                 args.extend(["-color_range", "pc" if color_metadata.color_range == "pc" else "tv"])
 
         return args, resolved_codec
+

@@ -113,7 +113,13 @@ export default function App() {
   useEffect(() => {
     if (!isPlaying || !videoMetadata) return;
     const interval = setInterval(() => {
-      setCurrentFrame((f) => (f + 1) % videoMetadata.total_frames);
+      setCurrentFrame((f) => {
+        if (f + 1 >= videoMetadata.total_frames) {
+          setIsPlaying(false);
+          return f;
+        }
+        return f + 1;
+      });
     }, 1000 / videoMetadata.fps);
     return () => clearInterval(interval);
   }, [isPlaying, videoMetadata]);
@@ -645,7 +651,6 @@ export default function App() {
                     src={`/api/job/${activeJob.job_id}/download`}
                     controls
                     autoPlay
-                    loop
                     className="w-full h-full object-contain"
                   />
                 </div>

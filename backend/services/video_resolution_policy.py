@@ -188,3 +188,4 @@ class VideoResolutionPolicy:
             filters.append(f"unsharp=lx=3:ly=3:la={la:.2f}:cx=3:cy=3:ca=0.0")
 
         return ",".join(filters) if filters else None
+
