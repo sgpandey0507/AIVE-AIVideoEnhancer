@@ -27,6 +27,21 @@ logger = logging.getLogger("color_pipeline")
 # Feature Flag: Set True ONLY once ALL native HDR release-gate tests pass
 NATIVE_HDR_PIPELINE_ENABLED: bool = False
 
+# Real Gemini Controlled Calibration Status
+REAL_HDR10_CALIBRATION_STATUS: str = "PENDING"
+REAL_HLG_CALIBRATION_STATUS: str = "PENDING"
+HDR_CALIBRATION_VERSION: str = "gemini-hdr-pq-2026-09-pending"
+
+RESTORATION_DOMAIN_POLICY: Dict[str, str] = {
+    "SDR_8BIT": "NON_LINEAR_SDR_8BIT",
+    "SDR_HIGH_BIT_DEPTH": "NON_LINEAR_SDR_16BIT",
+    "HDR10_PQ": "ABSOLUTE_LINEAR_NITS_FLOAT32",
+    "HDR_HLG": "RELATIVE_LINEAR_LIGHT_FLOAT32",
+    "HDR_UNCERTAIN": "CONSERVATIVE_BOUNDS_FALLBACK",
+    "DOLBY_VISION_UNSUPPORTED": "BLOCKED",
+    "HDR10_PLUS_UNSUPPORTED": "BLOCKED",
+}
+
 
 class HDRClassification:
     SDR_8BIT                   = "SDR_8BIT"
@@ -348,6 +363,27 @@ class ColorPipeline:
             "HDR -> SDR colour-managed conversion / tone mapping is NOT implemented. "
             "Native HDR processing preserves original HDR characteristics without tone mapping."
         )
+
+    @classmethod
+    def get_domain_for_classification(cls, classification: str) -> str:
+        """
+        Returns the restoration calculation domain for a given color classification.
+        Falls back to CONSERVATIVE_BOUNDS_FALLBACK for unrecognized or uncertain HDR profiles.
+        """
+        return RESTORATION_DOMAIN_POLICY.get(classification, "CONSERVATIVE_BOUNDS_FALLBACK")
+
+    @classmethod
+    def get_hdr_calibration_report(cls) -> Dict[str, Any]:
+        """
+        Returns the official calibration truth report for the native HDR pipeline.
+        """
+        return {
+            "native_hdr_media_pipeline": "READY" if NATIVE_HDR_PIPELINE_ENABLED else "DISABLED",
+            "real_gemini_hdr10_calibration": REAL_HDR10_CALIBRATION_STATUS,
+            "real_gemini_hdr_hlg_calibration": REAL_HLG_CALIBRATION_STATUS,
+            "hdr_calibration_version": HDR_CALIBRATION_VERSION,
+            "restoration_domain_policy": RESTORATION_DOMAIN_POLICY,
+        }
 
     @classmethod
     def process_hdr_native(cls, *args, **kwargs) -> None:

@@ -541,3 +541,39 @@ def test_baseline_color_roundtrip_error(tmp_path):
 
     assert info_dst["streams"][0]["pix_fmt"] == "yuv420p10le"
     assert info_dst["streams"][0]["codec_name"] == "hevc"
+
+
+# ---------------------------------------------------------------------------
+# RELEASE GATE TEST 19: HDR Calibration Status Report Verification
+# ---------------------------------------------------------------------------
+def test_hdr_calibration_status_report():
+    """Verifies that get_hdr_calibration_report reports READY media pipeline but PENDING real Gemini HDR calibration."""
+    report = ColorPipeline.get_hdr_calibration_report()
+
+    assert report["native_hdr_media_pipeline"] == "READY"
+    assert report["real_gemini_hdr10_calibration"] == "PENDING"
+    assert report["real_gemini_hdr_hlg_calibration"] == "PENDING"
+    assert "restoration_domain_policy" in report
+    assert report["restoration_domain_policy"]["HDR10_PQ"] == "ABSOLUTE_LINEAR_NITS_FLOAT32"
+    assert report["restoration_domain_policy"]["HDR_HLG"] == "RELATIVE_LINEAR_LIGHT_FLOAT32"
+
+
+# ---------------------------------------------------------------------------
+# RELEASE GATE TEST 20: Restoration Domain Policy Lookup Verification
+# ---------------------------------------------------------------------------
+def test_hdr_domain_policy_lookup():
+    """Verifies domain lookup for supported classifications."""
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.SDR_8BIT) == "NON_LINEAR_SDR_8BIT"
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.SDR_HIGH_BIT_DEPTH) == "NON_LINEAR_SDR_16BIT"
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.HDR10_PQ) == "ABSOLUTE_LINEAR_NITS_FLOAT32"
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.HDR_HLG) == "RELATIVE_LINEAR_LIGHT_FLOAT32"
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.DOLBY_VISION_UNSUPPORTED) == "BLOCKED"
+
+
+# ---------------------------------------------------------------------------
+# RELEASE GATE TEST 21: Unrecognized HDR Watermark Safety
+# ---------------------------------------------------------------------------
+def test_unrecognized_hdr_watermark_safety():
+    """Unrecognized or uncertain HDR profiles safely fall back to conservative bounds domain policy."""
+    assert ColorPipeline.get_domain_for_classification("UNRECOGNIZED_HDR_PROFILE") == "CONSERVATIVE_BOUNDS_FALLBACK"
+    assert ColorPipeline.get_domain_for_classification(HDRClassification.HDR_UNCERTAIN) == "CONSERVATIVE_BOUNDS_FALLBACK"
