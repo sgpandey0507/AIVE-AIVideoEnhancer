@@ -13,7 +13,13 @@ UNSUPPORTED / BLOCKED PATHS:
   2. HDR10_PLUS_UNSUPPORTED: HDR10+ dynamic metadata
   3. HDR_UNCERTAIN: High-bit depth / wide gamut media with missing/ambiguous transfer tags
 
-NO AI. NO tone mapping hacks. NO fake 8-bit->10-bit tag copying.
+DITHER / PARITY RULE:
+  - Current native SDR->HDR implementation includes stochastic triangular dither.
+  - Browser V1 SDR reverse-alpha parity does not involve HDR dithering.
+  - Future native-vs-browser HDR mathematical parity tests MUST run with dither disabled (apply_dither=False).
+  - Compare transfer functions / tone mapping / matrices before dither.
+  - Do not fail mathematical parity because two stochastic dither realizations differ.
+  - Do not change native dither behavior during Browser V1.
 """
 
 import logging
@@ -505,6 +511,8 @@ class SDRToHDRToneMapper:
         """
         Input: rgb_sdr_linear in [0.0, 1.0] (BT.709 linear RGB, where 1.0 = 100 nits diffuse white)
         Output: rgb_hdr_pq in [0.0, 1.0] (BT.2020 PQ non-linear code values)
+        Note: Set apply_dither=False when running mathematical parity tests to compare
+        transfer functions, tone mapping, and matrices before stochastic dither noise.
         """
         if is_scene_cut:
             self.reset_scene_state()
