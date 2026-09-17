@@ -542,6 +542,9 @@ async def test_fastapi_endpoints_e2e():
         assert st["status"] == "completed"
 
         # 6. Download
+        res = await ac.get(f"/api/job/{job_id}/download")
+        assert res.status_code == 200
+        assert len(res.content) > 1000
         assert "clean_test.mp4" in res.headers.get("content-disposition", "")
 
 
