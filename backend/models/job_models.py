@@ -11,6 +11,25 @@ class ColorMetadata(BaseModel):
     chroma_subsampling: str = "yuv420p"
     hdr_format: str = "SDR"  # 'SDR', 'HDR10', 'HLG', 'Dolby Vision'
 
+class HDRStatusInfo(BaseModel):
+    is_hdr: bool = False
+    classification: str = "SDR_SAFE"  # "SDR_SAFE", "HDR_UNSUPPORTED", "HDR_METADATA_UNCERTAIN"
+    hdr_type: Optional[str] = None  # "PQ", "HLG", "Dolby Vision", "UNKNOWN_HDR", None
+    bit_depth: int = 8
+    primaries: Optional[str] = None
+    transfer: Optional[str] = None
+    matrix: Optional[str] = None
+    safe_for_current_pipeline: bool = True
+    warning_message: Optional[str] = None
+
+class AudioExecutionStatus(BaseModel):
+    action: str = "none"  # "COPIED", "TRANSCODED", "NO_AUDIO", "UNSUPPORTED"
+    source_codec: Optional[str] = None
+    output_codec: Optional[str] = None
+    lossless_copy: bool = False
+    reason: Optional[str] = None
+    bitrate_kbps: Optional[int] = None
+
 class VideoStreamDetailedInfo(BaseModel):
     index: int = 0
     codec_name: str = "h264"
@@ -28,6 +47,7 @@ class VideoStreamDetailedInfo(BaseModel):
     bit_rate: Optional[int] = None
     total_frames: int = 0
     color: ColorMetadata = Field(default_factory=ColorMetadata)
+    hdr_status: Optional[HDRStatusInfo] = None
 
 class AudioStreamDetailedInfo(BaseModel):
     index: int = 1
@@ -38,6 +58,8 @@ class AudioStreamDetailedInfo(BaseModel):
     sample_rate: Optional[int] = 48000
     bit_rate: Optional[int] = None
     duration: Optional[float] = None
+    export_action: Optional[str] = None  # "COPIED", "TRANSCODED"
+    export_compatibility: Optional[str] = None
 
 class MediaAnalysis(BaseModel):
     format_name: str = "mov,mp4,m4a,3gp,3g2,mj2"
@@ -49,6 +71,8 @@ class MediaAnalysis(BaseModel):
     audio_streams: List[AudioStreamDetailedInfo] = []
     aspect_ratio_category: str = "16:9"  # '16:9', '9:16', '1:1', '4:3', '21:9', 'Custom'
     summary_label: str = ""
+    hdr_status: Optional[HDRStatusInfo] = None
+    audio_policy: Optional[AudioExecutionStatus] = None
 
 class AudioStreamInfo(BaseModel):
     index: int
@@ -73,6 +97,8 @@ class VideoMetadata(BaseModel):
     size_bytes: int = 0
     aspect_ratio: Optional[str] = "16:9"
     color: Optional[ColorMetadata] = None
+    hdr_status: Optional[HDRStatusInfo] = None
+    audio_policy: Optional[AudioExecutionStatus] = None
     media_analysis: Optional[MediaAnalysis] = None
 
 class RectSelection(BaseModel):
@@ -118,6 +144,7 @@ class ProcessingSettings(BaseModel):
     export_quality_preset: str = "high"  # standard, high, max, near_lossless
     export_crf: Optional[int] = None
     preserve_audio: bool = True
+    allow_hdr_sdr_processing: bool = False
     start_frame: int = 0
     end_frame: Optional[int] = None
 
@@ -147,6 +174,8 @@ class JobManifest(BaseModel):
     failed_frames: List[int] = []
     output_path: Optional[str] = None
     preview_path: Optional[str] = None
+    audio_status: Optional[AudioExecutionStatus] = None
+    hdr_status: Optional[HDRStatusInfo] = None
     error: Optional[str] = None
     progress: JobProgress = Field(default_factory=JobProgress)
 
@@ -159,6 +188,8 @@ class EstimationResponse(BaseModel):
     estimated_api_calls: int
     estimated_disk_mb: float
     estimated_duration_sec: float
+    audio_policy: Optional[AudioExecutionStatus] = None
+    hdr_status: Optional[HDRStatusInfo] = None
     notes: List[str]
 
 class PreviewRequest(BaseModel):

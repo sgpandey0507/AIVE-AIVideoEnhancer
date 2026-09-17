@@ -227,11 +227,29 @@ async def get_preview_file(filename: str):
 @router.post("/job/start", response_model=JobManifest)
 async def start_job(request: StartJobRequest):
     metadata = await get_video_metadata(request.video_id)
+
+    # HDR Guard Validation: block HDR processing unless explicitly acknowledged
+    if metadata.hdr_status and not metadata.hdr_status.safe_for_current_pipeline and not request.settings.allow_hdr_sdr_processing:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "HDR_REQUIRES_ACKNOWLEDGEMENT",
+                "message": "HDR source detected (10-bit / BT.2020 / PQ / HLG). Current restoration pipeline operates internally in 8-bit SDR and cannot preserve native 10-bit HDR fidelity. Please confirm acknowledgement to process as SDR-compatible output.",
+                "hdr_info": metadata.hdr_status.model_dump() if hasattr(metadata.hdr_status, 'model_dump') else metadata.hdr_status.dict()
+            }
+        )
+
     template_img = None
     if request.mask_geometry.template_id and request.mask_geometry.template_id in template_cache:
         template_img = template_cache[request.mask_geometry.template_id]
 
-    manifest = job_manager.start_job(metadata, request.mask_geometry, request.settings, template_img)
+    try:
+        manifest = job_manager.start_job(metadata, request.mask_geometry, request.settings, template_img)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "HDR_REQUIRES_ACKNOWLEDGEMENT", "message": str(e)}
+        )
     return manifest
 
 @router.get("/job/status/{job_id}", response_model=JobManifest)

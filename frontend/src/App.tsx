@@ -15,7 +15,8 @@ import {
   SlidersHorizontal, Trash2, ArrowRight, Loader2,
   FileVideo, Eye, Square, Box, MousePointer,
   RotateCcw, Sparkle, Maximize2, Zap, Monitor,
-  Music, Volume2, Cpu, Check, Activity
+  Music, Volume2, VolumeX, Cpu, Check, Activity,
+  AlertTriangle, ShieldAlert, Info
 } from 'lucide-react';
 
 export default function App() {
@@ -70,6 +71,7 @@ export default function App() {
     export_codec: 'auto',
     export_quality_preset: 'high',
     preserve_audio: true,
+    allow_hdr_sdr_processing: false,
     start_frame: 0,
   });
 
@@ -130,6 +132,7 @@ export default function App() {
     setActiveJob(null);
     setCleanedFrameUrl(null);
     setPreviewResultUrl(null);
+    setSettings(s => ({ ...s, allow_hdr_sdr_processing: false }));
 
     const formData = new FormData();
     formData.append('file', file);
@@ -406,6 +409,13 @@ export default function App() {
   const handleStartFullProcess = async () => {
     if (!videoMetadata) return;
     setErrorMessage(null);
+
+    // HDR Safety Guard: Block processing without explicit acknowledgement
+    if (videoMetadata.hdr_status && !videoMetadata.hdr_status.safe_for_current_pipeline && !settings.allow_hdr_sdr_processing) {
+      setErrorMessage(`HDR / 10-bit input detected (${videoMetadata.hdr_status.hdr_type || 'HDR'}). Please acknowledge the SDR BT.709 conversion notice above before starting.`);
+      return;
+    }
+
     setIsStartingJob(true);
 
     try {
@@ -601,7 +611,7 @@ export default function App() {
                   Upload video to remove watermark
                 </h2>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Mathematical reverse-alpha restoration for Gemini/Veo videos with Apple Silicon hardware acceleration and lossless audio preservation.
+                  Mathematical reverse-alpha restoration for Gemini/Veo videos with Apple Silicon hardware acceleration and conditional container-safe audio handling.
                 </p>
               </div>
 
@@ -628,7 +638,7 @@ export default function App() {
                 <span>•</span>
                 <span>Lanczos / Spline36 Upscaler</span>
                 <span>•</span>
-                <span>Lossless Audio Copy</span>
+                <span>Smart Audio Copy / Transcode</span>
               </div>
             </div>
           </div>
@@ -653,6 +663,28 @@ export default function App() {
                     autoPlay
                     className="w-full h-full object-contain"
                   />
+                </div>
+
+                {/* Job Execution Summary Badges */}
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                  {activeJob.audio_status && (
+                    <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-slate-300">
+                      <Volume2 size={12} className="text-blue-400" />
+                      <span>
+                        Audio: {activeJob.audio_status.action === 'COPIED'
+                          ? `Stream Copied (${(activeJob.audio_status.source_codec || 'AAC').toUpperCase()})`
+                          : activeJob.audio_status.action === 'TRANSCODED'
+                          ? `Transcoded to ${(activeJob.audio_status.output_codec || 'AAC').toUpperCase()}`
+                          : activeJob.audio_status.action}
+                      </span>
+                    </span>
+                  )}
+                  {activeJob.hdr_status && activeJob.hdr_status.is_hdr && (
+                    <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-amber-300">
+                      <Info size={12} className="text-amber-400" />
+                      <span>Color: SDR BT.709 Master</span>
+                    </span>
+                  )}
                 </div>
 
                 {/* Action Buttons */}
@@ -746,9 +778,44 @@ export default function App() {
                           {videoMetadata.aspect_ratio || '16:9'}
                         </span>
                       </div>
-                      <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                        {videoMetadata.media_analysis?.summary_label || `${videoMetadata.width}×${videoMetadata.height} • ${videoMetadata.fps} FPS • ${videoMetadata.codec.toUpperCase()}`}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[11px] font-mono text-slate-400">
+                          {videoMetadata.media_analysis?.summary_label || `${videoMetadata.width}×${videoMetadata.height} • ${videoMetadata.fps} FPS • ${videoMetadata.codec.toUpperCase()}`}
+                        </span>
+                        {/* Audio Policy Badge */}
+                        {(() => {
+                          const pol = videoMetadata.audio_policy || videoMetadata.media_analysis?.audio_policy;
+                          if (!pol || pol.action === 'NO_AUDIO') {
+                            return (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 font-semibold flex items-center gap-1">
+                                <VolumeX size={11} /> No Audio
+                              </span>
+                            );
+                          }
+                          if (pol.action === 'COPIED') {
+                            return (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-semibold flex items-center gap-1" title="MP4 stream copy (0 generation loss)">
+                                <Volume2 size={11} /> Audio: Direct Copy ({(pol.source_codec || 'AAC').toUpperCase()})
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/25 font-semibold flex items-center gap-1" title={pol.reason || 'Transcoded for MP4 compatibility'}>
+                              <Volume2 size={11} /> Audio: AAC Transcode ({pol.bitrate_kbps || 192}k)
+                            </span>
+                          );
+                        })()}
+                        {/* HDR / SDR Badge */}
+                        {videoMetadata.hdr_status?.is_hdr ? (
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/25 font-semibold flex items-center gap-1">
+                            <AlertTriangle size={11} /> HDR ({videoMetadata.hdr_status.hdr_type || '10-bit'})
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">
+                            SDR BT.709
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -778,6 +845,73 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* HDR SAFETY ALERT / ACKNOWLEDGEMENT */}
+                {videoMetadata.hdr_status && !videoMetadata.hdr_status.safe_for_current_pipeline && (
+                  !settings.allow_hdr_sdr_processing ? (
+                    <div className="p-4 bg-amber-950/30 border border-amber-500/40 rounded-xl space-y-3">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400 shrink-0 mt-0.5">
+                          <AlertTriangle size={20} />
+                        </div>
+                        <div className="space-y-1 flex-1">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold text-amber-200">
+                              HDR / 10-bit Media Detected ({videoMetadata.hdr_status.hdr_type || 'PQ / HLG / 10-bit'})
+                            </h4>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
+                              Action Required
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-amber-200/80 leading-relaxed">
+                            The current restoration engine processes frames internally in 8-bit SDR. True native 10-bit HDR mastering is not preserved. Export will be mapped to standard SDR BT.709 color to avoid washed-out colors.
+                          </p>
+                          <div className="text-[10px] font-mono text-amber-300/70 pt-0.5">
+                            Bit depth: {videoMetadata.hdr_status.bit_depth}-bit • Transfer: {videoMetadata.hdr_status.transfer || 'Unknown'} • Primaries: {videoMetadata.hdr_status.primaries || 'Unknown'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2.5 pt-1 border-t border-amber-800/40">
+                        <label className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 cursor-pointer transition-all">
+                          <span>Choose SDR Video</span>
+                          <input
+                            type="file"
+                            accept="video/mp4,video/quicktime,video/webm,video/x-matroska"
+                            onChange={(e) => {
+                              if (e.target.files && e.target.files[0]) {
+                                handleFileUpload(e.target.files[0]);
+                              }
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          onClick={() => setSettings({ ...settings, allow_hdr_sdr_processing: true })}
+                          className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold shadow-md shadow-amber-600/30 transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Check size={13} />
+                          <span>Acknowledge & Process as SDR BT.709</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="px-3.5 py-2 bg-emerald-950/20 border border-emerald-800/30 rounded-xl flex items-center justify-between text-xs text-emerald-300">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                        <span>
+                          <strong className="text-emerald-200">SDR Conversion Acknowledged:</strong> Video will be processed in 8-bit pipeline and tagged cleanly as BT.709 SDR.
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => setSettings({ ...settings, allow_hdr_sdr_processing: false })}
+                        className="text-[10px] text-slate-400 hover:text-slate-200 underline"
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  )
+                )}
 
                 {/* OPTIONAL EXPANDABLE UPSCALE & CODEC PANEL */}
                 {showExportOptions && (
@@ -855,7 +989,15 @@ export default function App() {
                         />
                         <span>Apply Subtle Post-Scaler Unsharp Masking (+0.25)</span>
                       </label>
-                      <span className="text-slate-400 font-mono">Lossless Audio Remux: Active</span>
+                      <span className="text-slate-400 font-mono">
+                        Audio: {(() => {
+                          const pol = videoMetadata.audio_policy || videoMetadata.media_analysis?.audio_policy;
+                          if (!pol || pol.action === 'NO_AUDIO') return 'No Audio';
+                          if (pol.action === 'COPIED') return `Stream Copy (${(pol.source_codec || 'AAC').toUpperCase()})`;
+                          if (pol.action === 'TRANSCODED') return `AAC Transcode (${pol.bitrate_kbps || 192}k)`;
+                          return pol.action;
+                        })()}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -1033,7 +1175,14 @@ export default function App() {
 
                   <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
                     <ShieldCheck size={13} className="text-emerald-400" />
-                    <span>Single-Pass VideoToolbox Pipeline • Direct {settings.export_resolution !== 'original' ? settings.export_resolution.toUpperCase() : 'Source'} Scaler • Lossless Audio Preserved</span>
+                    <span>
+                      Single-Pass VideoToolbox Pipeline • Direct {settings.export_resolution !== 'original' ? settings.export_resolution.toUpperCase() : 'Source'} Scaler • {(() => {
+                        const pol = videoMetadata.audio_policy || videoMetadata.media_analysis?.audio_policy;
+                        if (!pol || pol.action === 'NO_AUDIO') return 'No Audio Stream';
+                        if (pol.action === 'COPIED') return `Direct Audio Copy (${(pol.source_codec || 'AAC').toUpperCase()})`;
+                        return `High-Quality AAC Audio (${pol.bitrate_kbps || 192}k)`;
+                      })()}
+                    </span>
                   </p>
                 </div>
               </div>

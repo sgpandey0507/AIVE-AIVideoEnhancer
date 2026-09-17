@@ -7,6 +7,7 @@ from backend.config import FFMPEG_PATH
 from backend.models.job_models import VideoMetadata
 from backend.services.video_resolution_policy import VideoResolutionPolicy
 from backend.services.quality_presets import QualityPresetEngine
+from backend.services.audio_policy import AudioExportPolicy
 
 logger = logging.getLogger("export_service")
 
@@ -79,10 +80,19 @@ class ExportService:
         cmd.extend(encoder_args)
 
         if has_audio:
+            first_audio = metadata.audio_streams[0] if metadata.audio_streams else None
+            policy = AudioExportPolicy.resolve_audio_export_policy(
+                input_audio_codec=first_audio.codec_name if first_audio else None,
+                output_container=output_path.suffix.lstrip(".") or "mp4",
+                channels=first_audio.channels if (first_audio and first_audio.channels) else 2,
+                sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000
+            )
             cmd.extend([
                 "-map", "0:v:0",
                 "-map", "1:a:0?",
-                "-c:a", "copy",
+            ])
+            cmd.extend(policy.ffmpeg_args)
+            cmd.extend([
                 "-avoid_negative_ts", "make_zero",
                 "-shortest"
             ])
@@ -97,7 +107,7 @@ class ExportService:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         if res.returncode != 0:
-            logger.warning(f"Primary export with audio copy failed: {res.stderr}. Retrying with audio stream fallback...")
+            logger.warning(f"Primary export failed: {res.stderr}. Retrying with AAC fallback...")
             if has_audio:
                 fallback_cmd = [
                     FFMPEG_PATH, "-y",

@@ -15,16 +15,23 @@ A premier, **100% LOCAL, NON-AI** video watermark-restoration, quality enhanceme
   - Zero multi-generation lossy re-encoding artifacts.
 - **Advanced Media & Color Analysis**:
   - Deep FFprobe inspection: Container format, bitrate, CFR vs VFR detection, bit depth (8/10/12-bit), color primaries (`bt709`, `bt2020`, `smpte170m`), transfer characteristics (`bt709`, `smpte2084`/PQ, `arib-std-b67`/HLG), matrix coefficients, color range (`tv`/limited vs `pc`/full), and HDR/SDR classification.
+- **Conditional Container-Safe Audio Policy**:
+  - Direct stream pass-through (`-c:a copy`) for native MP4-compatible audio codecs (AAC, MP3, AC3, ALAC) with sample-accurate timestamp alignment (`-avoid_negative_ts make_zero`).
+  - High-bitrate deterministic transcode (`-c:a aac -b:a 192k/384k`) for non-MP4 formats (Opus, Vorbis, FLAC, PCM) to prevent silent or corrupt playback across QuickTime and web browsers.
+  - Transparent reporting: Every job reports `COPIED`, `TRANSCODED`, or `NO_AUDIO`.
+- **8-Bit SDR Processing Pipeline & HDR Safety Guard**:
+  - The internal restoration engine operates in 8-bit SDR color space.
+  - Deep HDR analysis detects PQ (SMPTE 2084), HLG (ARIB STD-B67), and 10/12-bit streams.
+  - HDR safety guard blocks accidental SDR tone-clipping: Requires explicit user acknowledgement (`--allow-hdr-sdr-processing` in CLI or confirmation in Web GUI) before processing.
+  - Safe SDR BT.709 color tagging is emitted to ensure consistent, non-washed-out playback on standard displays.
 - **Aspect-Ratio-Preserving Resolution Policy**:
   - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
   - Built-in resolution targets (720p HD, 1080p Full HD, 1440p QHD, 2160p 4K UHD, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
 - **Calibrated Multi-Codec Quality Presets**:
   - Hardware encoding: Apple Silicon `h264_videotoolbox`, `hevc_videotoolbox`, and Apple ProRes (`prores_ks`).
-  - Calibrated CRF quality tiers (Standard, High, Maximum, Near-Lossless) with full source color tag retention.
-- **Lossless Audio Preservation**:
-  - Exact direct audio pass-through (`-c:a copy`) with timestamp alignment (`-avoid_negative_ts make_zero`), ensuring sample-accurate sync.
+  - Calibrated CRF quality tiers (Standard, High, Maximum, Near-Lossless) with clean BT.709 SDR color tagging.
 - **Dual Interface**:
-  - Modern Web GUI with Before/After Split Comparison Slider on `http://127.0.0.1:8765`.
+  - Modern Web GUI with Before/After Split Comparison Slider, Audio Compatibility Badges, and HDR Guard on `http://127.0.0.1:8765`.
   - Unified CLI (`./gwr`) with `inspect`, `remove`, and `benchmark` commands.
 
 ---
@@ -49,6 +56,11 @@ Open **`http://127.0.0.1:8765`** in your browser.
 ./gwr remove sample/sample_video.mp4 -o output/clean_1080p.mp4 --resolution 1080p --scaler lanczos --sharpen
 ```
 
+#### Processing HDR/10-bit Input (with explicit SDR acknowledgement):
+```bash
+./gwr remove hdr_input.mp4 -o output/clean_sdr.mp4 --allow-hdr-sdr-processing
+```
+
 #### Run Objective Quality & Performance Benchmark:
 ```bash
 ./gwr benchmark sample/sample_video.mp4
@@ -69,6 +81,7 @@ Open **`http://127.0.0.1:8765`** in your browser.
 | `--sharpen-strength` | Unsharp strength parameter (`0.10` to `0.80`) | `0.25` |
 | `--codec` | Video encoder (`auto`, `h264`, `hevc`, `prores`) | `auto` |
 | `--preset` | Quality tier (`standard`, `high`, `max`, `near_lossless`) | `high` |
+| `--allow-hdr-sdr-processing` | Acknowledge processing HDR/10-bit video as 8-bit SDR BT.709 | Off (Required for HDR) |
 | `--no-polish` | Disable bilateral footprint polish filter | Active |
 
 ---
@@ -77,23 +90,28 @@ Open **`http://127.0.0.1:8765`** in your browser.
 
 ```mermaid
 flowchart TD
-    A["Source Video File"] --> B["Advanced Media & Color Analysis (FFprobe)"]
-    B --> C["Audio Stream Extract / Buffer"]
-    B --> D["Video Decoder Stream"]
+    A["Source Video File"] --> B["Advanced Media & Color Analysis\n(FFprobe: Codecs, Bit Depth, HDR/Color, Audio Layout)"]
+    B --> C{"HDR / 10-bit Detected?"}
+    C -- "Yes & Unacknowledged" --> D["Block / Prompt User Acknowledgment"]
+    C -- "SDR or Acknowledged" --> E["Video Decoder Stream (8-bit BGR)"]
     
-    D --> E["Scene Cut Detector & Motion Gate"]
-    E --> F["Reverse-Alpha Blending Engine\n(Edge Gradient Minimizer & Bilateral Footprint Polish)"]
-    F --> G["Temporal Stabilization (Scene-Cut Reset)"]
+    B --> F{"Audio Codec MP4-Safe?\n(AAC/MP3/AC3 vs Opus/Vorbis/PCM)"}
+    F -- "Compatible" --> G["Stream Pass-Through (-c:a copy)"]
+    F -- "Incompatible" --> H["Deterministic AAC Transcode\n(192k / 384k)"]
     
-    G --> H{"Target Resolution = Source?"}
-    H -- "Yes" --> J["Optional Subtle Sharpening"]
-    H -- "No (Upscale/Downscale)" --> I["Direct High-Precision Scaler\n(Lanczos / Spline36 / Bicubic)"]
-    I --> J
+    E --> I["Scene Cut Detector & Motion Gate"]
+    I --> J["Reverse-Alpha Blending Engine\n(Edge Gradient Minimizer & Bilateral Footprint Polish)"]
+    J --> K["Temporal Stabilization (Scene-Cut Reset)"]
     
-    J --> K["Single Final Hardware/Software Encoder\n(H.264 / HEVC / ProRes with Color Metadata Retention)"]
-    C --> L["Lossless Audio Remux (-c:a copy)"]
-    K --> M["Final Lossless Clean Video Container"]
-    L --> M
+    K --> L{"Target Resolution = Source?"}
+    L -- "Yes" --> N["Optional Subtle Sharpening"]
+    L -- "No (Upscale/Downscale)" --> M["Direct High-Precision Scaler\n(Lanczos / Spline36 / Bicubic)"]
+    M --> N
+    
+    N --> O["Single Final Hardware/Software Encoder\n(H.264 / HEVC / ProRes with Standard BT.709 SDR Tagging)"]
+    G --> P["Final Clean Video Container (MP4)"]
+    H --> P
+    O --> P
 ```
 
 ---
@@ -109,10 +127,11 @@ Run the full automated test and benchmark suite:
 - `test_objective_reverse_alpha_psnr_and_ssim` (>45 dB PSNR / >0.98 SSIM ground truth restoration)
 - `test_resolution_policy_even_dimensions_and_aspect_ratios` (Even dimension enforcement)
 - `test_scaler_filter_chain_builder` (Lanczos, Spline36, Bicubic, Unsharp)
-- `test_quality_presets_and_color_tag_retention` (VideoToolbox, HEVC, ProRes, BT.709 tags)
+- `test_quality_presets_and_color_tag_retention` (VideoToolbox, HEVC, ProRes, BT.709 SDR safety tags)
 - `test_end_to_end_upscale_and_watermark_removal_pipeline` (Single pass 360p -> 1080p + Audio Copy)
 - `test_strict_non_mask_pixel_preservation` (Byte-for-byte non-ROI preservation)
 - `test_gemini_watermark_auto_detection` (Spatial & gradient correlation matching)
+- `test_audio_hdr_policy` (Conditional audio copy/transcode & HDR safety guard verification)
 
 ---
 

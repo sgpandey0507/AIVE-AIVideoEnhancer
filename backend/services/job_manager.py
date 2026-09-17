@@ -14,12 +14,15 @@ import numpy as np
 from backend.config import TEMP_DIR, OUTPUT_DIR, HAS_VIDEOTOOLBOX, FFMPEG_PATH
 from backend.models.job_models import (
     JobManifest, JobProgress, ProcessingSettings, MaskGeometry,
-    VideoMetadata, EstimationResponse, PreviewRequest
+    VideoMetadata, EstimationResponse, PreviewRequest,
+    AudioExecutionStatus, HDRStatusInfo
 )
 from backend.services.reverse_alpha_remover import reverse_alpha_remover
 from backend.services.video_service import VideoService
 from backend.services.video_resolution_policy import VideoResolutionPolicy
 from backend.services.quality_presets import QualityPresetEngine
+from backend.services.audio_policy import AudioExportPolicy
+from backend.services.hdr_guard import HDRGuard
 from backend.services.frame_extractor import FrameExtractor
 from backend.services.mask_service import MaskService
 from backend.services.scene_detector import SceneDetector
@@ -68,6 +71,12 @@ class JobManager:
                 logger.error(f"Failed to load manifest for {job_id}: {e}")
         return None
 
+    def get_job(self, job_id: str) -> Optional[JobManifest]:
+        return self.load_manifest(job_id)
+
+    def get_manifest(self, job_id: str) -> Optional[JobManifest]:
+        return self.load_manifest(job_id)
+
     def estimate_job(
         self,
         metadata: VideoMetadata,
@@ -80,6 +89,31 @@ class JobManager:
 
         if total_frames <= 0:
             total_frames = int(max(1, round(metadata.duration * metadata.fps)))
+
+        # Resolve Audio & HDR Status
+        first_audio = metadata.audio_streams[0] if metadata.audio_streams else None
+        audio_pol = AudioExportPolicy.resolve_audio_export_policy(
+            input_audio_codec=first_audio.codec_name if first_audio else None,
+            output_container="mp4",
+            channels=first_audio.channels if (first_audio and first_audio.channels) else 2,
+            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000
+        )
+        audio_status = AudioExecutionStatus(
+            action=audio_pol.mode,
+            source_codec=audio_pol.source_codec,
+            output_codec=audio_pol.target_codec,
+            lossless_copy=audio_pol.preserves_original_audio,
+            reason=audio_pol.reason
+        )
+        hdr_info = metadata.hdr_status or (
+            HDRGuard.detect_hdr(
+                color_primaries=metadata.color.color_primaries if metadata.color else None,
+                color_transfer=metadata.color.color_transfer if metadata.color else None,
+                matrix_coefficients=metadata.color.matrix_coefficients if metadata.color else None,
+                bit_depth=metadata.color.bit_depth if metadata.color else 8,
+                pixel_format=metadata.pixel_format
+            ) if metadata.color else None
+        )
 
         # Estimation heuristics based on object type & quality
         if settings.is_gemini_watermark or settings.ai_provider == "reverse_alpha":
@@ -95,6 +129,13 @@ class JobManager:
                 "Gemini Reverse Alpha mode active: mathematical inverse alpha blending.",
                 f"Processing all {total_frames} frames losslessly at ~80-120 FPS locally (0 API calls, 0 hallucinations)."
             ]
+            if audio_pol.mode == "COPIED":
+                notes.append(f"Audio: Original {audio_pol.source_codec.upper()} will be stream-copied directly without re-encoding.")
+            elif audio_pol.mode == "TRANSCODED":
+                notes.append(f"Audio: Transcoding {audio_pol.source_codec.upper()} -> AAC {audio_pol.target_bitrate} for MP4 container compliance.")
+            if hdr_info and not hdr_info.safe_for_current_pipeline:
+                notes.append("HDR Guard: Source media is HDR (10-bit). Processing requires explicit acknowledgement for SDR-compatible output.")
+
             return EstimationResponse(
                 total_frames=total_frames,
                 frames_likely_ai=0,
@@ -104,6 +145,8 @@ class JobManager:
                 estimated_api_calls=0,
                 estimated_disk_mb=est_mb,
                 estimated_duration_sec=est_sec,
+                audio_policy=audio_status,
+                hdr_status=hdr_info,
                 notes=notes,
             )
 
@@ -125,24 +168,27 @@ class JobManager:
         frames_classical = max(0, total_frames - frames_temporal - frames_ai)
 
         # Estimated API calls
-        estimated_api_calls = frames_ai if settings.ai_provider == "gemini" else 0
+        estimated_api_calls = 0
 
         # Estimated disk space: input frames + output frames (~1MB/frame at 1080p PNG)
         est_mb = (metadata.width * metadata.height * 3 * 2 * total_frames) / (1024 * 1024 * 10)
         est_mb = max(20.0, round(est_mb, 1))
 
-        # Speed estimate: ~10 fps for temporal/classical, ~1.5 fps for AI
-        est_sec = (frames_temporal + frames_classical) / 12.0 + (frames_ai / 1.5)
+        # Speed estimate: ~10 fps for temporal/classical
+        est_sec = (frames_temporal + frames_classical) / 12.0
         est_sec = max(2.0, round(est_sec, 1))
 
         notes = [
             f"Using {settings.object_type} tracking mode with {settings.quality_mode} quality.",
-            f"Neighbor-frame background recovery will attempt to resolve ~{frames_temporal} frames without generative AI.",
+            f"Neighbor-frame background recovery will attempt to resolve ~{frames_temporal} frames.",
+            "Local-only processing: 0 external API calls will be made."
         ]
-        if estimated_api_calls > 0:
-            notes.append(f"Estimated ~{estimated_api_calls} Gemini API calls for unresolved complex regions.")
-        else:
-            notes.append("Local-only processing: 0 external API calls will be made.")
+        if audio_pol.mode == "COPIED":
+            notes.append(f"Audio: Original {audio_pol.source_codec.upper()} will be stream-copied directly without re-encoding.")
+        elif audio_pol.mode == "TRANSCODED":
+            notes.append(f"Audio: Transcoding {audio_pol.source_codec.upper()} -> AAC {audio_pol.target_bitrate} for MP4 container compliance.")
+        if hdr_info and not hdr_info.safe_for_current_pipeline:
+            notes.append("HDR Guard: Source media is HDR (10-bit). Processing requires explicit acknowledgement for SDR-compatible output.")
 
         return EstimationResponse(
             total_frames=total_frames,
@@ -153,6 +199,8 @@ class JobManager:
             estimated_api_calls=estimated_api_calls,
             estimated_disk_mb=est_mb,
             estimated_duration_sec=est_sec,
+            audio_policy=audio_status,
+            hdr_status=hdr_info,
             notes=notes,
         )
 
@@ -264,6 +312,40 @@ class JobManager:
         settings: ProcessingSettings,
         template_img: Optional[np.ndarray] = None
     ) -> JobManifest:
+        # 1. HDR Safety Guard
+        hdr_info = video_metadata.hdr_status or (
+            HDRGuard.detect_hdr(
+                color_primaries=video_metadata.color.color_primaries if video_metadata.color else None,
+                color_transfer=video_metadata.color.color_transfer if video_metadata.color else None,
+                matrix_coefficients=video_metadata.color.matrix_coefficients if video_metadata.color else None,
+                bit_depth=video_metadata.color.bit_depth if video_metadata.color else 8,
+                pixel_format=video_metadata.pixel_format
+            ) if video_metadata.color else None
+        )
+
+        if hdr_info and not hdr_info.safe_for_current_pipeline and not settings.allow_hdr_sdr_processing:
+            raise ValueError(
+                f"HDR source detected ({hdr_info.hdr_type or 'HDR'} {hdr_info.bit_depth}-bit). "
+                "Current restoration pipeline operates internally in 8-bit SDR and cannot preserve native 10-bit HDR fidelity. "
+                "Set allow_hdr_sdr_processing=True to acknowledge and process as SDR-compatible output."
+            )
+
+        # 2. Resolve Audio Execution Policy
+        first_audio = video_metadata.audio_streams[0] if video_metadata.audio_streams else None
+        audio_pol = AudioExportPolicy.resolve_audio_export_policy(
+            input_audio_codec=first_audio.codec_name if first_audio else None,
+            output_container="mp4",
+            channels=first_audio.channels if (first_audio and first_audio.channels) else 2,
+            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000
+        )
+        audio_status = AudioExecutionStatus(
+            action=audio_pol.mode,
+            source_codec=audio_pol.source_codec,
+            output_codec=audio_pol.target_codec,
+            lossless_copy=audio_pol.preserves_original_audio,
+            reason=audio_pol.reason
+        )
+
         job_id = f"job_{uuid.uuid4().hex[:10]}"
         now = datetime.now().isoformat()
 
@@ -275,6 +357,8 @@ class JobManager:
             status="pending",
             settings=settings,
             mask_geometry=geometry,
+            audio_status=audio_status,
+            hdr_status=hdr_info,
             progress=JobProgress(
                 stage="pending",
                 total_frames=video_metadata.total_frames,
@@ -477,15 +561,31 @@ class JobManager:
                     proc.stdin.close()
                 proc.wait()
 
-            # Stage: Lossless Audio Remuxing
-            manifest.status = "encoding"
-            manifest.progress.stage = "encoding"
-            manifest.progress.message = "Remuxing original audio stream losslessly..."
-            self.save_manifest(manifest)
-
-            # Copy audio stream losslessly with DTS/PTS sync
+            # Stage: Audio Remuxing / Transcoding
             has_audio = len(video_metadata.audio_streams) > 0
             if has_audio:
+                first_audio = video_metadata.audio_streams[0]
+                audio_pol = AudioExportPolicy.resolve_audio_export_policy(
+                    input_audio_codec=first_audio.codec_name,
+                    output_container="mp4",
+                    channels=first_audio.channels if first_audio.channels else 2,
+                    sample_rate=first_audio.sample_rate if first_audio.sample_rate else 48000
+                )
+                manifest.audio_status = AudioExecutionStatus(
+                    action=audio_pol.mode,
+                    source_codec=audio_pol.source_codec,
+                    output_codec=audio_pol.target_codec,
+                    lossless_copy=audio_pol.preserves_original_audio,
+                    reason=audio_pol.reason
+                )
+                manifest.status = "encoding"
+                manifest.progress.stage = "encoding"
+                if audio_pol.mode == "COPIED":
+                    manifest.progress.message = f"Remuxing original audio stream ({audio_pol.source_codec.upper()} Direct Stream Copy)..."
+                else:
+                    manifest.progress.message = f"Encoding compatible audio stream ({audio_pol.target_codec.upper()} {audio_pol.target_bitrate})..."
+                self.save_manifest(manifest)
+
                 remux_cmd = [
                     FFMPEG_PATH, "-y",
                     "-i", str(temp_video),
@@ -493,14 +593,17 @@ class JobManager:
                     "-map", "0:v:0",
                     "-map", "1:a:0?",
                     "-c:v", "copy",
-                    "-c:a", "copy",
+                ]
+                remux_cmd.extend(audio_pol.ffmpeg_args)
+                remux_cmd.extend([
                     "-avoid_negative_ts", "make_zero",
                     "-shortest",
                     str(final_output)
-                ]
+                ])
+
                 res = await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if not final_output.exists() or final_output.stat().st_size < 100:
-                    # Fallback if container mismatch
+                    # Fallback if primary copy command failed
                     remux_fallback = [
                         FFMPEG_PATH, "-y",
                         "-i", str(temp_video),
@@ -515,7 +618,22 @@ class JobManager:
                         str(final_output)
                     ]
                     await asyncio.to_thread(subprocess.run, remux_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    manifest.audio_status.action = "TRANSCODED"
+                    manifest.audio_status.output_codec = "aac"
+                    manifest.audio_status.lossless_copy = False
+                    manifest.audio_status.reason = "Fallback transcode to AAC due to container muxing constraint."
             else:
+                manifest.audio_status = AudioExecutionStatus(
+                    action="NO_AUDIO",
+                    source_codec=None,
+                    output_codec=None,
+                    lossless_copy=False,
+                    reason="No audio stream present in source media."
+                )
+                manifest.status = "encoding"
+                manifest.progress.stage = "encoding"
+                manifest.progress.message = "Finalizing video export (no audio)..."
+                self.save_manifest(manifest)
                 shutil.copy(str(temp_video), str(final_output))
 
             if not final_output.exists() or final_output.stat().st_size < 100:

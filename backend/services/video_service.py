@@ -10,8 +10,11 @@ from typing import Dict, Any, Optional, List, Tuple
 from backend.config import FFPROBE_PATH, TEMP_DIR
 from backend.models.job_models import (
     VideoMetadata, AudioStreamInfo, ColorMetadata,
-    VideoStreamDetailedInfo, AudioStreamDetailedInfo, MediaAnalysis
+    VideoStreamDetailedInfo, AudioStreamDetailedInfo, MediaAnalysis,
+    HDRStatusInfo, AudioExecutionStatus
 )
+from backend.services.hdr_guard import HDRGuard
+from backend.services.audio_policy import AudioExportPolicy
 
 logger = logging.getLogger("video_service")
 
@@ -152,19 +155,23 @@ class VideoService:
         matrix_coefficients = video_stream_raw.get("matrix_coefficients") or "bt709"
         color_range = video_stream_raw.get("color_range") or "tv"
 
-        # HDR Detection
-        hdr_format = "SDR"
-        if color_transfer in ["smpte2084", "arib-std-b67"] or color_primaries == "bt2020":
-            if color_transfer == "arib-std-b67":
-                hdr_format = "HLG"
-            elif color_transfer == "smpte2084":
-                hdr_format = "HDR10"
-            else:
-                hdr_format = "HDR"
-        for sd in video_stream_raw.get("side_data_list", []):
-            if "DOVI" in str(sd) or "Dolby Vision" in str(sd):
-                hdr_format = "Dolby Vision"
-                break
+        # HDR Detection & Safety Classification
+        hdr_status = HDRGuard.detect_hdr(
+            color_primaries=color_primaries,
+            color_transfer=color_transfer,
+            matrix_coefficients=matrix_coefficients,
+            bit_depth=bit_depth,
+            pixel_format=pixel_format,
+            side_data_list=video_stream_raw.get("side_data_list", [])
+        )
+        if hdr_status.hdr_type in ["PQ", "HDR10"]:
+            hdr_format = "HDR10"
+        elif hdr_status.hdr_type:
+            hdr_format = hdr_status.hdr_type
+        elif hdr_status.is_hdr:
+            hdr_format = "HDR"
+        else:
+            hdr_format = "SDR"
 
         color_meta = ColorMetadata(
             color_space=color_space,
@@ -172,7 +179,7 @@ class VideoService:
             color_transfer=color_transfer,
             matrix_coefficients=matrix_coefficients,
             color_range="pc" if color_range in ["pc", "full", "jpeg"] else "tv",
-            bit_depth=bit_depth,
+            bit_depth=hdr_status.bit_depth,
             chroma_subsampling=pixel_format,
             hdr_format=hdr_format
         )
@@ -197,20 +204,39 @@ class VideoService:
             bit_rate=int(video_stream_raw["bit_rate"]) if "bit_rate" in video_stream_raw and str(video_stream_raw["bit_rate"]).isdigit() else None,
             total_frames=total_frames,
             color=color_meta,
+            hdr_status=hdr_status,
         )
 
-        # Detailed Audio Streams Info
+        # Detailed Audio Streams Info & Resolution of Export Compatibility
         audio_streams_detailed = []
         audio_streams_legacy = []
+
+        primary_audio_policy = None
 
         for a_raw in audio_streams_raw:
             a_idx = int(a_raw.get("index", 1))
             a_codec = a_raw.get("codec_name", "aac")
-            a_channels = int(a_raw.get("channels", 2)) if a_raw.get("channels") else None
+            a_channels = int(a_raw.get("channels", 2)) if a_raw.get("channels") else 2
             a_layout = a_raw.get("channel_layout", "stereo")
-            a_sr = int(a_raw.get("sample_rate", 48000)) if a_raw.get("sample_rate") else None
+            a_sr = int(a_raw.get("sample_rate", 48000)) if a_raw.get("sample_rate") else 48000
             a_br = int(a_raw.get("bit_rate", 0)) if a_raw.get("bit_rate") and str(a_raw["bit_rate"]).isdigit() else None
             a_dur = float(a_raw.get("duration", duration)) if a_raw.get("duration") else duration
+
+            policy = AudioExportPolicy.resolve_audio_export_policy(
+                input_audio_codec=a_codec,
+                output_container="mp4",
+                channels=a_channels,
+                sample_rate=a_sr
+            )
+            if primary_audio_policy is None:
+                primary_audio_policy = AudioExecutionStatus(
+                    action=policy.mode,
+                    source_codec=policy.source_codec,
+                    output_codec=policy.target_codec,
+                    lossless_copy=policy.preserves_original_audio,
+                    reason=policy.reason,
+                    bitrate_kbps=int(policy.target_bitrate.replace("k", "")) if policy.target_bitrate else None
+                )
 
             audio_streams_detailed.append(
                 AudioStreamDetailedInfo(
@@ -221,7 +247,9 @@ class VideoService:
                     channel_layout=a_layout,
                     sample_rate=a_sr,
                     bit_rate=a_br,
-                    duration=a_dur
+                    duration=a_dur,
+                    export_action=policy.mode,
+                    export_compatibility=policy.reason
                 )
             )
             audio_streams_legacy.append(
@@ -234,13 +262,22 @@ class VideoService:
                 )
             )
 
+        if primary_audio_policy is None:
+            primary_audio_policy = AudioExecutionStatus(
+                action="NO_AUDIO",
+                source_codec=None,
+                output_codec=None,
+                lossless_copy=False,
+                reason="No audio stream detected in source container."
+            )
+
         # File size
         size_bytes = int(format_info.get("size", file_path.stat().st_size))
 
         # Media summary label
-        audio_summary = f"{audio_streams_detailed[0].codec_name.upper()} {audio_streams_detailed[0].channel_layout or ''}" if audio_streams_detailed else "No Audio"
+        audio_summary = f"{audio_streams_detailed[0].codec_name.upper()} ({primary_audio_policy.action})" if audio_streams_detailed else "No Audio"
         rate_mode = "VFR" if is_vfr else "CFR"
-        summary_label = f"{width}×{height} ({aspect_category}) • {fps:.2f} FPS {rate_mode} • {v_detailed.codec_name.upper()} • {hdr_format} ({color_meta.bit_depth}-bit) • {audio_summary}"
+        summary_label = f"{width}×{height} ({aspect_category}) • {fps:.2f} FPS {rate_mode} • {v_detailed.codec_name.upper()} • {hdr_format} ({hdr_status.bit_depth}-bit) • {audio_summary}"
 
         media_analysis = MediaAnalysis(
             format_name=format_info.get("format_name", "mp4"),
@@ -251,7 +288,9 @@ class VideoService:
             video_stream=v_detailed,
             audio_streams=audio_streams_detailed,
             aspect_ratio_category=aspect_category,
-            summary_label=summary_label
+            summary_label=summary_label,
+            hdr_status=hdr_status,
+            audio_policy=primary_audio_policy
         )
 
         return VideoMetadata(
@@ -261,8 +300,8 @@ class VideoService:
             codec=v_detailed.codec_name,
             width=width,
             height=height,
-            fps=round(fps, 3),
-            duration=round(duration, 3),
+            fps=fps,
+            duration=duration,
             total_frames=total_frames,
             audio_streams=audio_streams_legacy,
             rotation=rotation,
@@ -270,6 +309,8 @@ class VideoService:
             size_bytes=size_bytes,
             aspect_ratio=aspect_category,
             color=color_meta,
+            hdr_status=hdr_status,
+            audio_policy=primary_audio_policy,
             media_analysis=media_analysis
         )
 

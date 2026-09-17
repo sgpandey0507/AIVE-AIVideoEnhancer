@@ -9,6 +9,27 @@ export interface ColorMetadata {
   hdr_format: string;
 }
 
+export interface HDRStatusInfo {
+  is_hdr: boolean;
+  classification: 'SDR_SAFE' | 'HDR_UNSUPPORTED' | 'HDR_METADATA_UNCERTAIN';
+  hdr_type?: string; // 'PQ' | 'HLG' | 'Dolby Vision' | 'UNKNOWN_HDR'
+  bit_depth: number;
+  primaries?: string;
+  transfer?: string;
+  matrix?: string;
+  safe_for_current_pipeline: boolean;
+  warning_message?: string;
+}
+
+export interface AudioExecutionStatus {
+  action: 'COPIED' | 'TRANSCODED' | 'NO_AUDIO' | 'UNSUPPORTED' | string;
+  source_codec?: string;
+  output_codec?: string;
+  lossless_copy: boolean;
+  reason?: string;
+  bitrate_kbps?: number;
+}
+
 export interface VideoStreamDetailedInfo {
   index: number;
   codec_name: string;
@@ -26,6 +47,7 @@ export interface VideoStreamDetailedInfo {
   bit_rate?: number;
   total_frames: number;
   color: ColorMetadata;
+  hdr_status?: HDRStatusInfo;
 }
 
 export interface AudioStreamDetailedInfo {
@@ -37,6 +59,8 @@ export interface AudioStreamDetailedInfo {
   sample_rate?: number;
   bit_rate?: number;
   duration?: number;
+  export_action?: 'COPIED' | 'TRANSCODED' | string;
+  export_compatibility?: string;
 }
 
 export interface MediaAnalysis {
@@ -49,6 +73,8 @@ export interface MediaAnalysis {
   audio_streams: AudioStreamDetailedInfo[];
   aspect_ratio_category: string;
   summary_label: string;
+  hdr_status?: HDRStatusInfo;
+  audio_policy?: AudioExecutionStatus;
 }
 
 export interface AudioStreamInfo {
@@ -75,6 +101,8 @@ export interface VideoMetadata {
   size_bytes: number;
   aspect_ratio?: string;
   color?: ColorMetadata;
+  hdr_status?: HDRStatusInfo;
+  audio_policy?: AudioExecutionStatus;
   media_analysis?: MediaAnalysis;
 }
 
@@ -124,6 +152,7 @@ export interface ProcessingSettings {
   export_quality_preset?: 'standard' | 'high' | 'max' | 'near_lossless';
   export_crf?: number;
   preserve_audio?: boolean;
+  allow_hdr_sdr_processing?: boolean;
   start_frame: number;
   end_frame?: number;
 }
@@ -155,6 +184,8 @@ export interface JobManifest {
   failed_frames: number[];
   output_path?: string;
   preview_path?: string;
+  audio_status?: AudioExecutionStatus;
+  hdr_status?: HDRStatusInfo;
   error?: string;
   progress: JobProgress;
 }
@@ -168,6 +199,8 @@ export interface EstimationResponse {
   estimated_api_calls: number;
   estimated_disk_mb: number;
   estimated_duration_sec: number;
+  audio_policy?: AudioExecutionStatus;
+  hdr_status?: HDRStatusInfo;
   notes: string[];
 }
 

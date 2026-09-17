@@ -146,16 +146,32 @@ class QualityPresetEngine:
                     "-pix_fmt", "yuv420p"
                 ])
 
-        # Explicit Color Metadata Retention
+        # Color Metadata Retention with HDR-to-SDR Tagging Safety
         if color_metadata:
-            if color_metadata.color_primaries:
-                args.extend(["-color_primaries", str(color_metadata.color_primaries)])
-            if color_metadata.color_transfer:
-                args.extend(["-color_trc", str(color_metadata.color_transfer)])
-            if color_metadata.matrix_coefficients or color_metadata.color_space:
-                args.extend(["-colorspace", str(color_metadata.matrix_coefficients or color_metadata.color_space)])
-            if color_metadata.color_range:
-                args.extend(["-color_range", "pc" if color_metadata.color_range == "pc" else "tv"])
+            is_source_hdr = (
+                color_metadata.color_transfer in ["smpte2084", "arib-std-b67", "pq", "hlg"] or
+                color_metadata.color_primaries in ["bt2020", "bt2020nc", "bt2020c"] or
+                color_metadata.bit_depth > 8
+            )
+
+            if is_source_hdr:
+                # 8-bit SDR-compatible output: tag explicitly as BT.709 SDR to prevent false HDR tagging and washed out render
+                args.extend([
+                    "-color_primaries", "bt709",
+                    "-color_trc", "bt709",
+                    "-colorspace", "bt709",
+                    "-color_range", "tv"
+                ])
+            else:
+                # SDR sources: preserve original color tags
+                if color_metadata.color_primaries:
+                    args.extend(["-color_primaries", str(color_metadata.color_primaries)])
+                if color_metadata.color_transfer:
+                    args.extend(["-color_trc", str(color_metadata.color_transfer)])
+                if color_metadata.matrix_coefficients or color_metadata.color_space:
+                    args.extend(["-colorspace", str(color_metadata.matrix_coefficients or color_metadata.color_space)])
+                if color_metadata.color_range:
+                    args.extend(["-color_range", "pc" if color_metadata.color_range == "pc" else "tv"])
 
         return args, resolved_codec
 

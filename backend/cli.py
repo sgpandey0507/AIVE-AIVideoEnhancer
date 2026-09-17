@@ -54,10 +54,19 @@ def cmd_inspect(args):
         print(f" Transfer Function:   {meta.color.color_transfer}")
         print(f" Color Matrix:        {meta.color.matrix_coefficients}")
         print(f" Color Range:         {'Full (PC 0-255)' if meta.color.color_range == 'pc' else 'Limited (TV 16-235)'}")
-        print(f" Dynamic Range:       {meta.color.hdr_format}")
+    if meta.hdr_status and meta.hdr_status.is_hdr:
+        print(f" HDR Status:          YES ({meta.hdr_status.hdr_type or 'HDR'} • {meta.hdr_status.bit_depth}-bit)")
+        print(f" Pipeline Support:    Limited / 8-bit SDR pipeline only (Native 10-bit HDR not preserved)")
+    else:
+        print(f" Dynamic Range:       SDR (8-bit Standard Dynamic Range)")
 
     print("\n---------------- AUDIO STREAMS -----------------")
-    if meta.audio_streams:
+    if meta.media_analysis and meta.media_analysis.audio_streams:
+        for idx, a in enumerate(meta.media_analysis.audio_streams):
+            comp_txt = "Direct copy supported" if a.export_action == "COPIED" else f"Will transcode to AAC ({a.export_compatibility or 'Container mismatch'})"
+            print(f" Stream #{idx + 1}:          {a.codec_name.upper()} • {a.channels or 2} Channels • {a.sample_rate or 48000} Hz")
+            print(f" Audio Export:        {comp_txt}")
+    elif meta.audio_streams:
         for idx, a in enumerate(meta.audio_streams):
             print(f" Stream #{idx + 1}:          {a.codec_name.upper()} • {a.channels or 2} Channels • {a.sample_rate or 48000} Hz")
     else:
@@ -93,6 +102,21 @@ def cmd_remove(args):
     print(f"Target Output: {out_path.name}")
 
     meta = VideoService.probe_video(video_path, "cli_remove_job")
+
+    # Check HDR Guard
+    if meta.hdr_status and not meta.hdr_status.safe_for_current_pipeline:
+        if not getattr(args, "allow_hdr_sdr_processing", False):
+            print("\n" + "=" * 65)
+            print(" [!] HDR SOURCE DETECTED")
+            print(f" Media Info: {meta.hdr_status.hdr_type or 'HDR'} ({meta.hdr_status.bit_depth}-bit • {meta.hdr_status.primaries} • {meta.hdr_status.transfer})")
+            print(" Current Midyim restoration engine processes frames internally in 8-bit SDR")
+            print(" and cannot preserve native 10-bit HDR fidelity / highlights.")
+            print("\n To process anyway as SDR-compatible output, run with:")
+            print(f"   ./gwr remove \"{video_path}\" --allow-hdr-sdr-processing")
+            print("=" * 65 + "\n")
+            sys.exit(1)
+        else:
+            print("\n [!] Notice: Processing HDR source as SDR-compatible output (--allow-hdr-sdr-processing active).")
 
     # Detect watermark ROI if not manually specified
     cap = cv2.VideoCapture(str(video_path))
@@ -138,14 +162,23 @@ def cmd_remove(args):
         export_codec=args.codec,
         export_quality_preset=args.preset,
         export_crf=args.crf,
+        preserve_audio=True,
+        allow_hdr_sdr_processing=getattr(args, "allow_hdr_sdr_processing", False),
         start_frame=args.start_frame or 0,
         end_frame=args.end_frame
     )
+
+    audio_info = meta.audio_policy or (meta.media_analysis.audio_policy if meta.media_analysis else None)
+    if audio_info:
+        audio_line = f"copied ({audio_info.source_codec} -> {audio_info.output_codec})" if audio_info.action == "COPIED" else f"transcoded ({audio_info.source_codec} -> {audio_info.output_codec})" if audio_info.action == "TRANSCODED" else "none"
+    else:
+        audio_line = "auto"
 
     print(f"\nConfiguration:")
     print(f" - Watermark ROI: [{wx}, {wy}, {ww}×{wh}] (Gain: {gain * 100:.0f}%, Profile: {profile})")
     print(f" - Target Resolution: {args.resolution.upper()} (Scaler: {args.scaler.upper()})")
     print(f" - Codec & Quality: {args.codec.upper()} ({args.preset.upper()})")
+    print(f" - Audio Action: {audio_line}")
     print(f" - Polish Filter: {'Active' if not args.no_polish else 'Disabled'}")
 
     async def _async_remove():
@@ -271,6 +304,7 @@ def main():
     p_remove.add_argument("--preset", default="high", help="Quality preset (standard, high, max, near_lossless)")
     p_remove.add_argument("--crf", type=int, default=None, help="Custom CRF value (override)")
     p_remove.add_argument("--no-polish", action="store_true", help="Disable bilateral footprint polish filter")
+    p_remove.add_argument("--allow-hdr-sdr-processing", action="store_true", help="Acknowledge and allow processing HDR source as SDR-compatible output")
     p_remove.add_argument("--start-frame", type=int, default=0, help="Start frame index")
     p_remove.add_argument("--end-frame", type=int, default=None, help="End frame index")
 
