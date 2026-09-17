@@ -277,7 +277,23 @@ async def auto_detect_gemini_watermark(request: GeminiDetectRequest):
         frame_idx=request.frame_idx,
         fps=metadata.fps
     )
+    # Check current frame first
     result = reverse_alpha_remover.detect_watermark(frame)
+    if not result:
+        # Multi-frame sample sweep across video
+        sample_indices = [0, 5, 15, 30, metadata.total_frames // 2, max(0, metadata.total_frames - 10)]
+        for s_idx in sample_indices:
+            if s_idx == request.frame_idx or s_idx >= metadata.total_frames:
+                continue
+            sf = FrameExtractor.extract_single_frame(
+                video_path=Path(metadata.file_path),
+                frame_idx=s_idx,
+                fps=metadata.fps
+            )
+            result = reverse_alpha_remover.detect_watermark(sf)
+            if result:
+                break
+
     if not result:
         return GeminiDetectResponse(
             detected=False,
@@ -324,6 +340,8 @@ async def preview_gemini_frame(request: GeminiPreviewFrameRequest):
     success, buffer = cv2.imencode(".jpg", cleaned, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
     if not success:
         raise HTTPException(status_code=500, detail="Frame encoding failed")
+
+    return Response(content=buffer.tobytes(), media_type="image/jpeg")
 
 @router.post("/inpaint/preview-frame")
 async def preview_custom_inpaint_frame(request: SingleFrameInpaintRequest):

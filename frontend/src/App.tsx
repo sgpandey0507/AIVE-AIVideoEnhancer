@@ -155,7 +155,7 @@ export default function App() {
 
       if (res.ok) {
         const data: GeminiDetectResponse = await res.json();
-        if (data.detected && data.confidence && data.confidence > 0.65 && data.x !== undefined && data.y !== undefined && data.width && data.height) {
+        if (data.detected && data.x !== undefined && data.y !== undefined && data.width && data.height) {
           setGeminiDetectInfo(data);
           const newGeom: MaskGeometry = {
             type: 'rect',
@@ -184,26 +184,46 @@ export default function App() {
         }
       }
 
-      // If no corner Gemini star detected, provide default center-region suggestion
-      const defW = Math.round(meta.width * 0.60);
-      const defH = Math.round(meta.height * 0.60);
-      const defX = Math.round((meta.width - defW) / 2);
-      const defY = Math.round((meta.height - defH) / 2);
+      // If no corner Gemini star detected with high confidence, use resolution-adaptive corner candidate
+      const w = meta.width;
+      const h = meta.height;
+      let sz = 48;
+      let mr = 96;
+      let mb = 96;
+
+      if (w >= 1900 || h >= 1900) {
+        sz = 72;
+        mr = 108;
+        mb = 108;
+      } else if (w === 1280 && h === 720) {
+        sz = 48;
+        mr = 96;
+        mb = 96;
+      } else if (w === 720 && h === 1280) {
+        sz = 48;
+        mr = 96;
+        mb = 96;
+      } else {
+        const scale = Math.min(w / 1920.0, h / 1080.0);
+        sz = Math.max(24, Math.round(72 * scale));
+        mr = Math.max(16, Math.round(108 * scale));
+        mb = Math.max(16, Math.round(108 * scale));
+      }
 
       const defaultGeom: MaskGeometry = {
         type: 'rect',
-        rect: { x: defX, y: defY, width: defW, height: defH },
-        dilation_px: 4,
+        rect: { x: w - mr - sz, y: h - mb - sz, width: sz, height: sz },
+        dilation_px: 2,
         feather_px: 2,
         ghost_suppression: false,
-        semi_transparent: false,
+        semi_transparent: true,
       };
       setMaskGeometry(defaultGeom);
 
       const defaultSettings: ProcessingSettings = {
         ...settings,
-        ai_provider: 'local_classical',
-        is_gemini_watermark: false,
+        ai_provider: 'reverse_alpha',
+        is_gemini_watermark: true,
       };
       setSettings(defaultSettings);
       await fetchCleanedFramePreview(meta.video_id, frameIdx, defaultGeom, defaultSettings);
@@ -349,18 +369,44 @@ export default function App() {
 
   const applyBottomRightPreset = () => {
     if (!videoMetadata) return;
-    const sz = videoMetadata.width > 1200 ? 120 : 64;
-    const mg = sz === 120 ? 40 : 20;
+    const w = videoMetadata.width;
+    const h = videoMetadata.height;
+
+    let sz = 48;
+    let mr = 96;
+    let mb = 96;
+
+    if (w >= 1900 || h >= 1900) {
+      sz = 72;
+      mr = 108;
+      mb = 108;
+    } else if (w === 1280 && h === 720) {
+      sz = 48;
+      mr = 96;
+      mb = 96;
+    } else if (w === 720 && h === 1280) {
+      sz = 48;
+      mr = 96;
+      mb = 96;
+    } else {
+      const scale = Math.min(w / 1920.0, h / 1080.0);
+      sz = Math.max(24, Math.round(72 * scale));
+      mr = Math.max(16, Math.round(108 * scale));
+      mb = Math.max(16, Math.round(108 * scale));
+    }
+
     const newGeom: MaskGeometry = {
       type: 'rect',
-      rect: { x: videoMetadata.width - mg - sz, y: videoMetadata.height - mg - sz, width: sz, height: sz },
-      dilation_px: 3,
+      rect: { x: w - mr - sz, y: h - mb - sz, width: sz, height: sz },
+      dilation_px: 2,
       feather_px: 2,
       ghost_suppression: false,
       semi_transparent: true,
     };
     setMaskGeometry(newGeom);
-    fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, newGeom, settings);
+    const newSett: ProcessingSettings = { ...settings, ai_provider: 'reverse_alpha', is_gemini_watermark: true };
+    setSettings(newSett);
+    fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, newGeom, newSett);
   };
 
   // Start Full Video Processing
