@@ -308,7 +308,8 @@ class JobManager:
         input_path = Path(video_metadata.file_path)
         job_dir = self.get_job_dir(job_id)
         temp_video = job_dir / "temp_clean_video.mp4"
-        final_output = OUTPUT_DIR / f"{job_id}_final.mp4"
+        safe_stem = "".join(c for c in Path(video_metadata.filename).stem if c.isalnum() or c in (' ', '_', '-')).strip() or "video"
+        final_output = OUTPUT_DIR / f"clean_{safe_stem}_{job_id[:8]}.mp4"
 
         try:
             manifest.status = "inpainting"
@@ -707,7 +708,8 @@ class JobManager:
             manifest.progress.message = "Encoding final video and preserving audio..."
             self.save_manifest(manifest)
 
-            final_output = OUTPUT_DIR / f"{job_id}_final.mp4"
+            safe_stem = "".join(c for c in Path(video_metadata.filename).stem if c.isalnum() or c in (' ', '_', '-')).strip() or "video"
+            final_output = OUTPUT_DIR / f"clean_{safe_stem}_{job_id[:8]}.mp4"
             ExportService.export_video(
                 frames_dir=output_frames_dir,
                 original_video_path=Path(video_metadata.file_path),

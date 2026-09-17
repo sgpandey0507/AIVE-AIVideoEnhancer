@@ -266,10 +266,20 @@ async def download_job_output(job_id: str):
     if not p.exists():
         raise HTTPException(status_code=404, detail="Output file missing on disk")
 
+    orig_stem = "video"
+    if manifest.video_id in video_metadata_cache:
+        orig_stem = Path(video_metadata_cache[manifest.video_id].filename).stem
+    else:
+        matches = list(UPLOAD_DIR.glob(f"{manifest.video_id}.*"))
+        if matches:
+            orig_stem = matches[0].stem
+
+    download_filename = f"clean_{orig_stem}.mp4"
+
     return FileResponse(
         p,
         media_type="video/mp4",
-        filename=f"inpainted_{p.name}"
+        filename=download_filename
     )
 
 @router.post("/gemini/auto-detect", response_model=GeminiDetectResponse)
