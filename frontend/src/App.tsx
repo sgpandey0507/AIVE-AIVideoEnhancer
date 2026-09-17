@@ -804,7 +804,7 @@ export default function App() {
                           <option value="original">Original Source ({videoMetadata.width}×{videoMetadata.height})</option>
                           <option value="720p">720p HD</option>
                           <option value="1080p">1080p Full HD</option>
-                          <option value="1440p">1440p 2K Quad HD</option>
+                          <option value="1440p">1440p QHD</option>
                           <option value="2160p">2160p 4K UHD</option>
                           <option value="1.5x">1.5× Crisp Upscale</option>
                           <option value="2x">2.0× Direct Upscale</option>

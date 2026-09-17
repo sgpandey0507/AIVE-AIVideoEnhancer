@@ -59,8 +59,11 @@ class ReverseAlphaRemover:
 
     def get_alpha_map(self, width: int, height: Optional[int] = None, profile: str = "auto") -> np.ndarray:
         """Returns the scaled alpha map for the requested size and profile."""
+        width = int(width)
         if height is None:
             height = width
+        else:
+            height = int(height)
 
         if not self._templates:
             self._load_all_templates()

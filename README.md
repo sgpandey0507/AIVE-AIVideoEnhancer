@@ -17,7 +17,7 @@ A premier, **100% LOCAL, NON-AI** video watermark-restoration, quality enhanceme
   - Deep FFprobe inspection: Container format, bitrate, CFR vs VFR detection, bit depth (8/10/12-bit), color primaries (`bt709`, `bt2020`, `smpte170m`), transfer characteristics (`bt709`, `smpte2084`/PQ, `arib-std-b67`/HLG), matrix coefficients, color range (`tv`/limited vs `pc`/full), and HDR/SDR classification.
 - **Aspect-Ratio-Preserving Resolution Policy**:
   - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
-  - Built-in resolution targets (720p, 1080p, 1440p 2K, 2160p 4K, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
+  - Built-in resolution targets (720p HD, 1080p Full HD, 1440p QHD, 2160p 4K UHD, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
 - **Calibrated Multi-Codec Quality Presets**:
   - Hardware encoding: Apple Silicon `h264_videotoolbox`, `hevc_videotoolbox`, and Apple ProRes (`prores_ks`).
   - Calibrated CRF quality tiers (Standard, High, Maximum, Near-Lossless) with full source color tag retention.
