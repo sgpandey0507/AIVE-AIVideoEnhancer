@@ -18,3 +18,4 @@ def isolate_test_output_dir(tmp_path):
     config.OUTPUT_DIR = test_output_dir
     yield
     config.OUTPUT_DIR = original_output_dir
+
