@@ -125,7 +125,11 @@ class VideoEnhancementPolicy:
             c_prim = "bt2020"
             c_trc = "smpte2084"
             c_space = "bt2020nc"
-            reasons.append("Converted HDR10 presentation selected (BT.2020 / PQ / 10-bit HEVC Main10)")
+            if self.caps.has_encoder("libx265"):
+                encoder = "libx265"
+                preset = "fast" if perf == "fast" else ("slow" if perf == "best_quality" else "medium")
+                crf = 18
+            reasons.append("Converted HDR10 presentation selected (BT.2020 / PQ / 10-bit HEVC Main10 via libx265)")
         elif is_hdr_source:
             if c_trc == "arib-std-b67":
                 c_prim = "bt2020"

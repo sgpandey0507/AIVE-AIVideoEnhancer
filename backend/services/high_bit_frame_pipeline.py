@@ -254,8 +254,13 @@ class HighBitDepthFramePipeline:
         # Build Filter Graph for Encoder Pipe
         vf_filters = []
 
-        # High-bit safe scaling
-        if (target_w != src_w or target_h != src_h):
+        # High-bit safe scaling with BT.2020 matrix preservation
+        if is_convert_hdr10:
+            if (target_w != src_w or target_h != src_h):
+                vf_filters.append(f"scale={target_w}:{target_h}:out_color_matrix=bt2020:flags=lanczos+accurate_rnd+full_chroma_int")
+            else:
+                vf_filters.append("scale=out_color_matrix=bt2020:flags=accurate_rnd+full_chroma_int")
+        elif (target_w != src_w or target_h != src_h):
             vf_filters.append(f"scale={target_w}:{target_h}:flags=lanczos+accurate_rnd+full_chroma_int")
 
         if filter_chain_str:
@@ -288,6 +293,8 @@ class HighBitDepthFramePipeline:
             cmd_encode.extend(["-crf", crf_val, "-preset", preset])
         elif video_encoder == "hevc_videotoolbox":
             cmd_encode.extend(["-b:v", "25M", "-tag:v", "hvc1"])
+            if is_convert_hdr10 or out_transfer == "smpte2084":
+                cmd_encode.extend(["-bsf:v", "hevc_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"])
         elif video_encoder == "h264_videotoolbox":
             cmd_encode.extend(["-b:v", "20M"])
 
