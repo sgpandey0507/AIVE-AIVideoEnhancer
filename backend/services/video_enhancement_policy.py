@@ -128,17 +128,29 @@ class VideoEnhancementPolicy:
                 c_trc = "smpte2084"
                 c_space = "bt2020nc"
 
-        # Filter Safety Validation for HDR paths (Phase 15 & 54)
+        # Filter Safety Validation for HDR paths (Phase 15 & Section 22)
         if is_hdr_source:
-            if denoise_applied and denoise_filter and not self.caps.is_filter_high_bit_safe("hqdn3d"):
+            if denoise_applied and denoise_filter and not self.caps.is_filter_hdr_safe("hqdn3d"):
                 denoise_applied = False
                 denoise_filter = None
-                reasons.append("Denoise skipped: selected filter is not verified HDR safe")
+                reasons.append("Denoise skipped: filter is not empirically HDR safe")
 
-            if deblock_applied and deblock_filter and not self.caps.is_filter_high_bit_safe("deblock"):
+            if deblock_applied and deblock_filter and not self.caps.is_filter_hdr_safe("deblock"):
                 deblock_applied = False
                 deblock_filter = None
-                reasons.append("Deblock skipped: filter is not verified HDR safe")
+                reasons.append("Deblock skipped: filter is not empirically HDR safe")
+
+            if deband_applied and deband_filter and not self.caps.is_filter_hdr_safe("deband"):
+                deband_applied = False
+                deband_filter = None
+                reasons.append("Deband skipped: filter is not empirically HDR safe")
+
+            if sharpen_applied and sharpen_filter:
+                f_name = sharpen_filter.split("=")[0]
+                if not self.caps.is_filter_hdr_safe(f_name):
+                    sharpen_applied = False
+                    sharpen_filter = None
+                    reasons.append("Sharpen skipped: filter is not empirically HDR safe")
 
         # 10. Assemble strict Single-Pass Filter Chain
         filter_parts: List[str] = []

@@ -121,36 +121,86 @@ class FFmpegCapabilities:
             return "zscale"
         return "swscale"
 
+    _empirical_matrix: Optional[Dict[str, Dict[str, bool]]] = None
+
     @classmethod
-    def is_filter_high_bit_safe(cls, filter_name: str) -> bool:
+    def test_filter_empirical_safety(cls, filter_name: str, filter_args: str = "") -> Dict[str, bool]:
         """
-        Checks if a filter is verified safe for high bit depth (>=10-bit) processing.
-        Filters that internally quantize or downsample to 8-bit are marked UNSAFE.
+        Empirically tests a filter against 10-bit input at runtime.
+        Returns dict with tested, high_bit_safe, and hdr_safe.
         """
         f = filter_name.lower().strip()
-        # High-bit safe filters:
-        # scale, format, colorspace, cas, deband, unsharp, deblock, tonemap
-        # hqdn3d is unsafe for high-bit as it downsamples internal precision to 8-bit
-        unsafe_filters = {"hqdn3d", "gradfun", "pp"}
-        if f in unsafe_filters:
-            return False
-        return cls.has_filter(f)
+        if not cls.has_filter(f):
+            return {"tested": True, "high_bit_safe": False, "hdr_safe": False}
+
+        filter_expr = f"{f}{'=' + filter_args if filter_args else ''}"
+        cmd = [
+            FFMPEG_PATH, "-y",
+            "-f", "lavfi", "-i", "testsrc2=s=64x64:r=1,format=yuv420p10le",
+            "-vf", filter_expr,
+            "-vframes", "1",
+            "-f", "null", "-"
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+            success = (res.returncode == 0)
+            auto_8bit = "auto-inserted" in res.stderr and ("yuv420p " in res.stderr or "gbrp " in res.stderr)
+            
+            # Filters known to quantize internally to 8-bit
+            known_8bit_internal = {"hqdn3d", "gradfun", "pp"}
+            high_bit_safe = success and not auto_8bit and f not in known_8bit_internal
+            
+            # Only format, scale, cas are verified HDR-safe
+            safe_hdr_filters = {"scale", "format", "cas", "zscale"}
+            hdr_safe = high_bit_safe and f in safe_hdr_filters
+            
+            return {"tested": True, "high_bit_safe": high_bit_safe, "hdr_safe": hdr_safe}
+        except Exception:
+            return {"tested": True, "high_bit_safe": False, "hdr_safe": False}
+
+    @classmethod
+    def get_empirical_matrix(cls) -> Dict[str, Dict[str, bool]]:
+        if cls._empirical_matrix is not None:
+            return cls._empirical_matrix
+        
+        candidates = {
+            "scale": "320:240",
+            "format": "yuv420p10le",
+            "colorspace": "all=bt709:ialls=bt709",
+            "cas": "0.5",
+            "unsharp": "5:5:1.0:5:5:0.0",
+            "deband": "1:64:16:16:false",
+            "deblock": "filter=weak:block=4",
+            "hqdn3d": "2:1.5:3:2.25",
+            "nlmeans": "1.0:7:5:3:3",
+        }
+        res = {}
+        for name, args in candidates.items():
+            res[name] = cls.test_filter_empirical_safety(name, args)
+        cls._empirical_matrix = res
+        return cls._empirical_matrix
+
+    @classmethod
+    def is_filter_high_bit_safe(cls, filter_name: str) -> bool:
+        matrix = cls.get_empirical_matrix()
+        f = filter_name.lower().strip()
+        if f in matrix:
+            return matrix[f].get("high_bit_safe", False)
+        return cls.test_filter_empirical_safety(f).get("high_bit_safe", False)
 
     @classmethod
     def is_filter_hdr_safe(cls, filter_name: str) -> bool:
-        """
-        Checks if a filter is verified safe for native HDR10 / HLG processing.
-        HDR filters must preserve PQ/HLG transfer and BT.2020 wide gamut without clipping.
-        """
+        matrix = cls.get_empirical_matrix()
         f = filter_name.lower().strip()
-        # HDR safe filters: format, scale (with 10/16-bit params), colorspace, cas, deband
-        safe_hdr_filters = {"scale", "format", "colorspace", "cas", "deband", "zscale"}
-        return f in safe_hdr_filters and cls.has_filter(f)
+        if f in matrix:
+            return matrix[f].get("hdr_safe", False)
+        return cls.test_filter_empirical_safety(f).get("hdr_safe", False)
 
     @classmethod
     def get_capability_report(cls) -> Dict[str, Any]:
         filters = cls.get_supported_filters()
         encoders = cls.get_supported_encoders()
+        emp_matrix = cls.get_empirical_matrix()
         return {
             "filters": {
                 "cas": "cas" in filters,
@@ -164,11 +214,10 @@ class FFmpegCapabilities:
                 "zscale": "zscale" in filters,
             },
             "high_bit_safe": {
-                "scale": cls.is_filter_high_bit_safe("scale"),
-                "cas": cls.is_filter_high_bit_safe("cas"),
-                "deband": cls.is_filter_high_bit_safe("deband"),
-                "unsharp": cls.is_filter_high_bit_safe("unsharp"),
-                "hqdn3d": cls.is_filter_high_bit_safe("hqdn3d"),
+                name: data["high_bit_safe"] for name, data in emp_matrix.items()
+            },
+            "hdr_safe": {
+                name: data["hdr_safe"] for name, data in emp_matrix.items()
             },
             "encoders": {
                 "libx264": "libx264" in encoders,
@@ -185,6 +234,7 @@ class FFmpegCapabilities:
                 "videotoolbox": HAS_VIDEOTOOLBOX
             }
         }
+
 
 
 # Convenience singleton

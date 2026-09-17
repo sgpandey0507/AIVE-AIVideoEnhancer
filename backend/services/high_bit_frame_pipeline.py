@@ -113,7 +113,7 @@ class HighBitDepthFramePipeline:
         """
         Performs high-precision reverse-alpha restoration on a 16-bit frame array.
 
-        ROI-ONLY: Pixels outside the ROI mask_roi remain 100% byte-for-byte untouched!
+        16-bit high-precision working pipeline (ROI-only in-memory array restoration).
         WORKING DTYPE: uint16 / float32 (NO uint8).
         """
         HighBitDepthFramePipeline.assert_high_bit_dtype(frame_16, "Reverse-alpha input frame")
@@ -336,3 +336,4 @@ class HighBitDepthFramePipeline:
             raise RuntimeError(f"FFmpeg high-bit encoder failed (code {proc_encode.returncode}): {err}")
 
         return output_path
+

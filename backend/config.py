@@ -60,3 +60,8 @@ def check_videotoolbox_support() -> bool:
 HAS_VIDEOTOOLBOX: bool = check_videotoolbox_support()
 DEFAULT_VIDEO_CODEC: str = "h264_videotoolbox" if HAS_VIDEOTOOLBOX else "libx264"
 
+def is_native_hdr_enabled() -> bool:
+    """Central configuration for Native High-Bit / HDR pipeline feature flag."""
+    from backend.services.color_pipeline import NATIVE_HDR_PIPELINE_ENABLED
+    return NATIVE_HDR_PIPELINE_ENABLED
+

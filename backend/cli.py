@@ -337,8 +337,8 @@ def cmd_benchmark(args):
 
     print("\n---------------- BENCHMARK RESULTS -------------")
     print(f" Processing Speed:         {fps:.1f} FPS (Local Vectorized)")
-    print(f" Non-ROI Pixel Error:      {mean_non_mask_error:.6f} (Byte-for-byte exact)")
-    print(f" Non-ROI Integrity PSNR:   {non_mask_psnr:.2f} dB (100% Lossless Preservation)")
+    print(f" Non-ROI Pixel Error:      {mean_non_mask_error:.6f} (High-precision array preservation)")
+    print(f" Non-ROI Integrity PSNR:   {non_mask_psnr:.2f} dB (16-bit High-Precision Working Pipeline)")
     print(f" Scene-Cut Stability:      PASSED (0 Artifacts)")
     print("------------------------------------------------\n")
 

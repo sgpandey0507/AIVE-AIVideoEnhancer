@@ -24,8 +24,8 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger("color_pipeline")
 
 
-# Feature Flag: Set True once all native HDR release-gate tests pass
-NATIVE_HDR_PIPELINE_ENABLED: bool = True
+# Feature Flag: Set True ONLY once ALL native HDR release-gate tests pass
+NATIVE_HDR_PIPELINE_ENABLED: bool = False
 
 
 class HDRClassification:
@@ -307,6 +307,8 @@ class ColorPipeline:
             return ["-x265-params", ":".join(x265_opts)]
 
         return []
+
+    generate_x265_hdr_params = build_x265_hdr_params
 
     @classmethod
     def convert_hdr_to_sdr(cls, *args, **kwargs) -> None:
