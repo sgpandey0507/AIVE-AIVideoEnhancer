@@ -35,8 +35,12 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATE_DIR = TEMP_DIR / "templates"
 TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
 
+from backend.services.ffmpeg_capabilities import FFmpegCapabilities
+from backend.services.video_enhancement_policy import video_enhancement_policy
+
 @router.get("/system/info")
 async def get_system_info():
+    caps = FFmpegCapabilities.get_capability_report()
     return {
         "app_name": APP_NAME,
         "app_version": APP_VERSION,
@@ -46,7 +50,46 @@ async def get_system_info():
         "default_codec": DEFAULT_VIDEO_CODEC,
         "is_local_only": True,
         "platform": "macOS",
+        "capabilities": caps,
     }
+
+@router.get("/system/capabilities")
+async def get_system_capabilities():
+    return FFmpegCapabilities.get_capability_report()
+
+@router.post("/video/{video_id}/enhancement_plan")
+async def resolve_video_enhancement_plan(video_id: str, settings: ProcessingSettings):
+    metadata = await get_video_metadata(video_id)
+    qa = metadata.quality_analysis
+    if qa is None:
+        from backend.services.video_quality_analyzer import video_quality_analyzer
+        qa = video_quality_analyzer.analyze_video(
+            video_path=Path(metadata.file_path),
+            width=metadata.width,
+            height=metadata.height,
+            fps=metadata.fps,
+            total_frames=metadata.total_frames,
+            bitrate=metadata.size_bytes * 8 // max(1, int(metadata.duration)) if metadata.duration else None,
+            codec_name=metadata.codec,
+            sample_count=12
+        )
+        metadata.quality_analysis = qa
+
+    plan = video_enhancement_policy.resolve_enhancement_plan(
+        analysis=qa,
+        settings=settings,
+        media_analysis=metadata.media_analysis,
+        source_width=metadata.width,
+        source_height=metadata.height,
+        source_fps=metadata.fps,
+        audio_status=metadata.audio_policy
+    )
+    metadata.enhancement_plan = plan
+    return {
+        "quality_analysis": qa,
+        "enhancement_plan": plan
+    }
+
 
 @router.post("/video/upload", response_model=VideoMetadata)
 async def upload_video(file: UploadFile = File(...)):

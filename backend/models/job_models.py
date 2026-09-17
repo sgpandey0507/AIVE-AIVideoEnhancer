@@ -61,6 +61,92 @@ class AudioStreamDetailedInfo(BaseModel):
     export_action: Optional[str] = None  # "COPIED", "TRANSCODED"
     export_compatibility: Optional[str] = None
 
+class QualityMetricItem(BaseModel):
+    score: float = 0.0  # Normalized 0.0 - 1.0 or natural metric value
+    rating: str = "GOOD"  # EXCELLENT, GOOD, FAIR, POOR, CRITICAL
+    details: Optional[str] = None
+    uncertain: bool = False
+
+class RecommendedCleanupPlan(BaseModel):
+    deblock_enabled: bool = False
+    deblock_strength: float = 0.0  # 0.0 - 1.0
+    denoise_enabled: bool = False
+    denoise_strength: float = 0.0  # 0.0 - 1.0
+    deband_enabled: bool = False
+    deband_strength: float = 0.0  # 0.0 - 1.0
+    sharpen_enabled: bool = False
+    sharpen_strength: float = 0.0  # 0.0 - 1.0
+    recommended_scaler: str = "lanczos"
+    reasons: List[str] = []
+
+class SourceQualityAnalysis(BaseModel):
+    analyzed_at: Optional[str] = None
+    frames_sampled: int = 0
+    blockiness: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    noise_grain: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    grain_or_texture_uncertain: bool = False
+    banding: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    sharpness: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    motion_magnitude: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    texture_entropy: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    bitrate_adequacy: QualityMetricItem = Field(default_factory=QualityMetricItem)
+    bpppf: float = 0.0  # bits per pixel per frame
+    content_type_hint: str = "NATURAL_ACTION"  # NATURAL_STATIC, NATURAL_ACTION, CGI_CLEAN, SCREEN_RECORDING, DARK_BANDED, HIGH_GRAIN
+    overall_quality_score: float = 80.0  # 0 - 100
+    recommended_cleanup: RecommendedCleanupPlan = Field(default_factory=RecommendedCleanupPlan)
+    summary: str = ""
+
+class ResolvedEnhancementPlan(BaseModel):
+    enhancement_mode: str = "tv_enhanced"  # preserve, tv_enhanced, archive
+    performance_mode: str = "balanced"     # fast, balanced, best_quality
+    playback_target: str = "modern_4k_tv"  # modern_4k_tv, maximum_compatibility, editing_archive
+    
+    # Deblocking
+    deblock_applied: bool = False
+    deblock_strength: float = 0.0
+    deblock_filter: Optional[str] = None
+    
+    # Denoising
+    denoise_applied: bool = False
+    denoise_strength: float = 0.0
+    denoise_filter: Optional[str] = None
+    
+    # Debanding
+    deband_applied: bool = False
+    deband_strength: float = 0.0
+    deband_filter: Optional[str] = None
+    
+    # Scaling
+    scaler_applied: bool = False
+    target_width: int = 1920
+    target_height: int = 1080
+    scaler_filter: Optional[str] = None
+    
+    # Sharpening
+    sharpen_applied: bool = False
+    sharpen_strength: float = 0.0
+    sharpen_filter: Optional[str] = None
+    
+    # Color & Bit Depth
+    pixel_format: str = "yuv420p10le"
+    bit_depth: int = 10
+    color_space: str = "bt709"
+    color_primaries: str = "bt709"
+    color_transfer: str = "bt709"
+    color_range: str = "tv"
+    
+    # Encoder & Audio
+    video_encoder: str = "libx265"
+    encoder_preset: str = "medium"
+    crf: Optional[int] = 18
+    bitrate_target: Optional[str] = None
+    audio_action: str = "COPIED"
+    audio_codec: Optional[str] = None
+    
+    # Full Combined Single-Pass FFmpeg Filter Graph
+    full_vf_filter: Optional[str] = None
+    reasons: List[str] = []
+
 class MediaAnalysis(BaseModel):
     format_name: str = "mov,mp4,m4a,3gp,3g2,mj2"
     format_long_name: Optional[str] = "QuickTime / MOV"
@@ -73,6 +159,8 @@ class MediaAnalysis(BaseModel):
     summary_label: str = ""
     hdr_status: Optional[HDRStatusInfo] = None
     audio_policy: Optional[AudioExecutionStatus] = None
+    quality_analysis: Optional[SourceQualityAnalysis] = None
+    enhancement_plan: Optional[ResolvedEnhancementPlan] = None
 
 class AudioStreamInfo(BaseModel):
     index: int
@@ -100,6 +188,8 @@ class VideoMetadata(BaseModel):
     hdr_status: Optional[HDRStatusInfo] = None
     audio_policy: Optional[AudioExecutionStatus] = None
     media_analysis: Optional[MediaAnalysis] = None
+    quality_analysis: Optional[SourceQualityAnalysis] = None
+    enhancement_plan: Optional[ResolvedEnhancementPlan] = None
 
 class RectSelection(BaseModel):
     x: float
@@ -134,6 +224,18 @@ class ProcessingSettings(BaseModel):
     apply_footprint_polish: bool = True
     crop_padding_ratio: float = 0.5  # 0.25 to 1.0
     temporal_recovery_window: int = 20  # search window frames
+    
+    # TV Enhancement Engine Settings
+    enhancement_mode: str = "tv_enhanced"  # preserve, tv_enhanced, archive
+    performance_mode: str = "balanced"     # fast, balanced, best_quality
+    playback_target: str = "modern_4k_tv"  # modern_4k_tv, maximum_compatibility, editing_archive
+    deblock_mode: str = "auto"             # auto, off, light, medium, strong
+    denoise_mode: str = "auto"             # auto, off, light, medium, strong
+    deband_mode: str = "auto"              # auto, off, light, medium, strong
+    sharpen_mode: str = "auto"             # auto, off, light, medium, strong
+    pixel_format_mode: str = "auto"        # auto, 10bit_sdr, 8bit
+    grain_preservation: bool = True
+    
     export_resolution: str = "original"  # original, 720p, 1080p, 1440p, 2160p, 4k, 8k, custom
     export_width: Optional[int] = None
     export_height: Optional[int] = None
@@ -176,6 +278,8 @@ class JobManifest(BaseModel):
     preview_path: Optional[str] = None
     audio_status: Optional[AudioExecutionStatus] = None
     hdr_status: Optional[HDRStatusInfo] = None
+    quality_analysis: Optional[SourceQualityAnalysis] = None
+    enhancement_plan: Optional[ResolvedEnhancementPlan] = None
     error: Optional[str] = None
     progress: JobProgress = Field(default_factory=JobProgress)
 
@@ -190,6 +294,8 @@ class EstimationResponse(BaseModel):
     estimated_duration_sec: float
     audio_policy: Optional[AudioExecutionStatus] = None
     hdr_status: Optional[HDRStatusInfo] = None
+    quality_analysis: Optional[SourceQualityAnalysis] = None
+    enhancement_plan: Optional[ResolvedEnhancementPlan] = None
     notes: List[str]
 
 class PreviewRequest(BaseModel):

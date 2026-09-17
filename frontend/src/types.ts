@@ -12,7 +12,7 @@ export interface ColorMetadata {
 export interface HDRStatusInfo {
   is_hdr: boolean;
   classification: 'SDR_SAFE' | 'HDR_UNSUPPORTED' | 'HDR_METADATA_UNCERTAIN';
-  hdr_type?: string; // 'PQ' | 'HLG' | 'Dolby Vision' | 'UNKNOWN_HDR'
+  hdr_type?: string;
   bit_depth: number;
   primaries?: string;
   transfer?: string;
@@ -63,6 +63,83 @@ export interface AudioStreamDetailedInfo {
   export_compatibility?: string;
 }
 
+// ─────────────────────────────────────────────────────────────────
+// TV Enhancement Engine Types
+// ─────────────────────────────────────────────────────────────────
+
+export interface QualityMetricItem {
+  score: number;
+  rating: 'EXCELLENT' | 'GOOD' | 'FAIR' | 'POOR';
+  details?: string;
+}
+
+export interface RecommendedCleanupPlan {
+  deblock_enabled: boolean;
+  deblock_strength: number;
+  denoise_enabled: boolean;
+  denoise_strength: number;
+  deband_enabled: boolean;
+  deband_strength: number;
+  sharpen_enabled: boolean;
+  sharpen_strength: number;
+  reasons: string[];
+}
+
+export interface SourceQualityAnalysis {
+  analyzed_at: string;
+  frames_sampled: number;
+  blockiness?: QualityMetricItem;
+  noise_grain?: QualityMetricItem;
+  grain_or_texture_uncertain: boolean;
+  banding?: QualityMetricItem;
+  sharpness?: QualityMetricItem;
+  motion_magnitude?: QualityMetricItem;
+  texture_entropy?: QualityMetricItem;
+  bitrate_adequacy?: QualityMetricItem;
+  bpppf?: number;
+  content_type_hint?: string;
+  overall_quality_score: number;
+  recommended_cleanup?: RecommendedCleanupPlan;
+}
+
+export interface ResolvedEnhancementPlan {
+  mode: string;
+  performance: string;
+  playback_target: string;
+  source_width: number;
+  source_height: number;
+  target_width: number;
+  target_height: number;
+  scaler_applied: boolean;
+  scaler_filter?: string;
+  deblock_applied: boolean;
+  deblock_strength?: number;
+  deblock_filter?: string;
+  denoise_applied: boolean;
+  denoise_strength?: number;
+  denoise_filter?: string;
+  deband_applied: boolean;
+  deband_strength?: number;
+  deband_filter?: string;
+  sharpen_applied: boolean;
+  sharpen_strength?: number;
+  sharpen_filter?: string;
+  pixel_format: string;
+  bit_depth: number;
+  video_encoder: string;
+  encoder_preset?: string;
+  crf?: number;
+  video_bitrate?: string;
+  color_space?: string;
+  color_primaries?: string;
+  color_transfer?: string;
+  color_range?: string;
+  full_vf_filter?: string;
+  reasons: string[];
+}
+
+// ─────────────────────────────────────────────────────────────────
+
 export interface MediaAnalysis {
   format_name: string;
   format_long_name?: string;
@@ -75,6 +152,8 @@ export interface MediaAnalysis {
   summary_label: string;
   hdr_status?: HDRStatusInfo;
   audio_policy?: AudioExecutionStatus;
+  quality_analysis?: SourceQualityAnalysis;
+  enhancement_plan?: ResolvedEnhancementPlan;
 }
 
 export interface AudioStreamInfo {
@@ -104,6 +183,8 @@ export interface VideoMetadata {
   hdr_status?: HDRStatusInfo;
   audio_policy?: AudioExecutionStatus;
   media_analysis?: MediaAnalysis;
+  quality_analysis?: SourceQualityAnalysis;
+  enhancement_plan?: ResolvedEnhancementPlan;
 }
 
 export interface RectSelection {
@@ -142,19 +223,29 @@ export interface ProcessingSettings {
   apply_footprint_polish?: boolean;
   crop_padding_ratio: number;
   temporal_recovery_window: number;
-  export_resolution: string; // 'original' | '720p' | '1080p' | '1440p' | '4k' | '8k' | '1.5x' | '2x'
+  export_resolution: string;
   export_width?: number;
   export_height?: number;
   export_scaler?: 'lanczos' | 'spline36' | 'bicubic' | 'bilinear';
   export_sharpen?: boolean;
   sharpen_strength?: number;
-  export_codec?: string; // 'auto' | 'h264' | 'hevc' | 'prores'
+  export_codec?: string;
   export_quality_preset?: 'standard' | 'high' | 'max' | 'near_lossless';
   export_crf?: number;
   preserve_audio?: boolean;
   allow_hdr_sdr_processing?: boolean;
   start_frame: number;
   end_frame?: number;
+  // TV Enhancement Engine
+  enhancement_mode?: 'preserve' | 'tv_enhanced' | 'archive';
+  performance_mode?: 'fast' | 'balanced' | 'best_quality';
+  playback_target?: 'modern_4k_tv' | 'maximum_compatibility' | 'editing_archive';
+  deblock_mode?: 'auto' | 'off' | 'light' | 'medium' | 'strong';
+  denoise_mode?: 'auto' | 'off' | 'light' | 'medium' | 'strong';
+  deband_mode?: 'auto' | 'off' | 'light' | 'medium' | 'strong';
+  sharpen_mode?: 'auto' | 'off' | 'light' | 'medium' | 'strong';
+  pixel_format_mode?: 'auto' | '8bit' | '10bit_sdr';
+  grain_preservation?: boolean;
 }
 
 export interface JobProgress {
@@ -186,6 +277,8 @@ export interface JobManifest {
   preview_path?: string;
   audio_status?: AudioExecutionStatus;
   hdr_status?: HDRStatusInfo;
+  quality_analysis?: SourceQualityAnalysis;
+  enhancement_plan?: ResolvedEnhancementPlan;
   error?: string;
   progress: JobProgress;
 }
@@ -201,6 +294,8 @@ export interface EstimationResponse {
   estimated_duration_sec: number;
   audio_policy?: AudioExecutionStatus;
   hdr_status?: HDRStatusInfo;
+  quality_analysis?: SourceQualityAnalysis;
+  enhancement_plan?: ResolvedEnhancementPlan;
   notes: string[];
 }
 

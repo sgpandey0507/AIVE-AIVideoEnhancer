@@ -115,6 +115,38 @@ class JobManager:
             ) if metadata.color else None
         )
 
+        # Source Quality Analysis & Enhancement Plan
+        qa = metadata.quality_analysis
+        if qa is None:
+            try:
+                from backend.services.video_quality_analyzer import video_quality_analyzer
+                qa = video_quality_analyzer.analyze_video(
+                    video_path=Path(metadata.file_path),
+                    width=metadata.width,
+                    height=metadata.height,
+                    fps=metadata.fps,
+                    total_frames=metadata.total_frames,
+                    bitrate=metadata.size_bytes * 8 // max(1, int(metadata.duration)) if metadata.duration else None,
+                    codec_name=metadata.codec,
+                    sample_count=8
+                )
+            except Exception as e:
+                logger.warning(f"Could not perform quality analysis during estimate: {e}")
+                qa = None
+
+        from backend.services.video_enhancement_policy import video_enhancement_policy
+        enhancement_plan = None
+        if qa is not None:
+            enhancement_plan = video_enhancement_policy.resolve_enhancement_plan(
+                analysis=qa,
+                settings=settings,
+                media_analysis=metadata.media_analysis,
+                source_width=metadata.width,
+                source_height=metadata.height,
+                source_fps=metadata.fps,
+                audio_status=audio_status
+            )
+
         # Estimation heuristics based on object type & quality
         if settings.is_gemini_watermark or settings.ai_provider == "reverse_alpha":
             frames_reverse_alpha = total_frames
@@ -129,6 +161,8 @@ class JobManager:
                 "Gemini Reverse Alpha mode active: mathematical inverse alpha blending.",
                 f"Processing all {total_frames} frames losslessly at ~80-120 FPS locally (0 API calls, 0 hallucinations)."
             ]
+            if enhancement_plan:
+                notes.append(f"TV Enhancement Engine: Mode '{enhancement_plan.enhancement_mode.upper()}' | Target '{enhancement_plan.playback_target}' | Encoder '{enhancement_plan.video_encoder}' ({enhancement_plan.pixel_format}).")
             if audio_pol.mode == "COPIED":
                 notes.append(f"Audio: Original {audio_pol.source_codec.upper()} will be stream-copied directly without re-encoding.")
             elif audio_pol.mode == "TRANSCODED":
@@ -147,8 +181,11 @@ class JobManager:
                 estimated_duration_sec=est_sec,
                 audio_policy=audio_status,
                 hdr_status=hdr_info,
+                quality_analysis=qa,
+                enhancement_plan=enhancement_plan,
                 notes=notes,
             )
+
 
         if settings.object_type == "STATIC":
             temporal_ratio = 0.85 if settings.quality_mode != "FAST" else 0.40
@@ -294,13 +331,46 @@ class JobManager:
 
         # Export preview video
         preview_output = OUTPUT_DIR / f"{job_id}.mp4"
+        from backend.services.video_enhancement_policy import video_enhancement_policy
+        qa = video_metadata.quality_analysis
+        if qa is None:
+            try:
+                from backend.services.video_quality_analyzer import video_quality_analyzer
+                qa = video_quality_analyzer.analyze_video(
+                    video_path=Path(video_metadata.file_path),
+                    width=video_metadata.width,
+                    height=video_metadata.height,
+                    fps=video_metadata.fps,
+                    total_frames=video_metadata.total_frames,
+                    bitrate=video_metadata.size_bytes * 8 // max(1, int(video_metadata.duration)) if video_metadata.duration else None,
+                    codec_name=video_metadata.codec,
+                    sample_count=8
+                )
+            except Exception as e:
+                logger.warning(f"Could not analyze video for preview: {e}")
+                qa = None
+
+        preview_plan = None
+        if qa is not None:
+            preview_plan = video_enhancement_policy.resolve_enhancement_plan(
+                analysis=qa,
+                settings=request.settings,
+                media_analysis=video_metadata.media_analysis,
+                source_width=video_metadata.width,
+                source_height=video_metadata.height,
+                source_fps=video_metadata.fps,
+                audio_status=video_metadata.audio_policy
+            )
+
         ExportService.export_video(
             frames_dir=output_frames_dir,
             original_video_path=Path(video_metadata.file_path),
             output_path=preview_output,
             metadata=video_metadata,
             resolution=request.settings.export_resolution,
-            start_frame=start_frame
+            start_frame=start_frame,
+            enhancement_plan=preview_plan,
+            settings=request.settings
         )
 
         return f"/api/job/preview_file/{job_id}.mp4"
@@ -346,6 +416,38 @@ class JobManager:
             reason=audio_pol.reason
         )
 
+        # 3. Resolve Source Quality Analysis & Enhancement Plan
+        qa = video_metadata.quality_analysis
+        if qa is None:
+            try:
+                from backend.services.video_quality_analyzer import video_quality_analyzer
+                qa = video_quality_analyzer.analyze_video(
+                    video_path=Path(video_metadata.file_path),
+                    width=video_metadata.width,
+                    height=video_metadata.height,
+                    fps=video_metadata.fps,
+                    total_frames=video_metadata.total_frames,
+                    bitrate=video_metadata.size_bytes * 8 // max(1, int(video_metadata.duration)) if video_metadata.duration else None,
+                    codec_name=video_metadata.codec,
+                    sample_count=12
+                )
+            except Exception as e:
+                logger.warning(f"Could not perform quality analysis in start_job: {e}")
+                qa = None
+
+        from backend.services.video_enhancement_policy import video_enhancement_policy
+        enhancement_plan = None
+        if qa is not None:
+            enhancement_plan = video_enhancement_policy.resolve_enhancement_plan(
+                analysis=qa,
+                settings=settings,
+                media_analysis=video_metadata.media_analysis,
+                source_width=video_metadata.width,
+                source_height=video_metadata.height,
+                source_fps=video_metadata.fps,
+                audio_status=audio_status
+            )
+
         job_id = f"job_{uuid.uuid4().hex[:10]}"
         now = datetime.now().isoformat()
 
@@ -359,6 +461,8 @@ class JobManager:
             mask_geometry=geometry,
             audio_status=audio_status,
             hdr_status=hdr_info,
+            quality_analysis=qa,
+            enhancement_plan=enhancement_plan,
             progress=JobProgress(
                 stage="pending",
                 total_frames=video_metadata.total_frames,
@@ -415,33 +519,79 @@ class JobManager:
             target_frames = max(1, end_f - start_f + 1)
             manifest.progress.total_frames = target_frames
 
-            # Calculate target resolution and scaling filters
-            target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
-                w, h,
-                target_preset=settings.export_resolution,
-                custom_width=settings.export_width,
-                custom_height=settings.export_height
-            )
+            # TV Enhancement Engine: Resolve Enhancement Plan & Filter Pipeline
+            plan = manifest.enhancement_plan
+            if plan is None:
+                from backend.services.video_enhancement_policy import video_enhancement_policy
+                qa = manifest.quality_analysis or video_metadata.quality_analysis
+                if qa is None:
+                    try:
+                        from backend.services.video_quality_analyzer import video_quality_analyzer
+                        qa = video_quality_analyzer.analyze_video(
+                            video_path=input_path,
+                            width=w,
+                            height=h,
+                            fps=fps,
+                            total_frames=total_video_frames,
+                            bitrate=video_metadata.size_bytes * 8 // max(1, int(video_metadata.duration)) if video_metadata.duration else None,
+                            codec_name=video_metadata.codec,
+                            sample_count=12
+                        )
+                    except Exception as e:
+                        logger.warning(f"Could not analyze video in stream job: {e}")
+                        qa = None
 
-            vf_chain = VideoResolutionPolicy.build_video_filter_chain(
-                w, h,
-                target_width=target_w,
-                target_height=target_h,
-                scaler=settings.export_scaler or "lanczos",
-                sharpen=settings.export_sharpen,
-                sharpen_strength=settings.sharpen_strength or 0.25
-            )
+                if qa is not None:
+                    plan = video_enhancement_policy.resolve_enhancement_plan(
+                        analysis=qa,
+                        settings=settings,
+                        media_analysis=video_metadata.media_analysis,
+                        source_width=w,
+                        source_height=h,
+                        source_fps=fps,
+                        audio_status=manifest.audio_status
+                    )
+                    manifest.enhancement_plan = plan
+                    manifest.quality_analysis = qa
 
-            # Build encoder args
-            encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
-                codec_choice=settings.export_codec or "auto",
-                preset_choice=settings.export_quality_preset or "high",
-                width=target_w,
-                height=target_h,
-                fps=fps,
-                crf_override=settings.export_crf,
-                color_metadata=video_metadata.color
-            )
+            if plan:
+                target_w = plan.target_width
+                target_h = plan.target_height
+                vf_chain = plan.full_vf_filter
+                encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+                    enhancement_plan=plan,
+                    width=target_w,
+                    height=target_h,
+                    fps=fps,
+                )
+            else:
+                # Calculate target resolution and scaling filters fallback
+                target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
+                    w, h,
+                    target_preset=settings.export_resolution,
+                    custom_width=settings.export_width,
+                    custom_height=settings.export_height
+                )
+
+                vf_chain = VideoResolutionPolicy.build_video_filter_chain(
+                    w, h,
+                    target_width=target_w,
+                    target_height=target_h,
+                    scaler=settings.export_scaler or "lanczos",
+                    sharpen=settings.export_sharpen,
+                    sharpen_strength=settings.sharpen_strength or 0.25
+                )
+
+                encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+                    codec_choice=settings.export_codec or "auto",
+                    preset_choice=settings.export_quality_preset or "high",
+                    width=target_w,
+                    height=target_h,
+                    fps=fps,
+                    crf_override=settings.export_crf,
+                    color_metadata=video_metadata.color
+                )
+
 
             # Determine watermark position
             pos = None
@@ -840,8 +990,11 @@ class JobManager:
                 codec=settings.export_codec,
                 quality_preset=settings.export_quality_preset or "high",
                 crf=settings.export_crf,
-                start_frame=start_f
+                start_frame=start_f,
+                enhancement_plan=manifest.enhancement_plan,
+                settings=settings
             )
+
 
             manifest.status = "completed"
             manifest.progress.stage = "completed"

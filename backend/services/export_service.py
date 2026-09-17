@@ -4,10 +4,11 @@ from pathlib import Path
 from typing import Optional
 
 from backend.config import FFMPEG_PATH
-from backend.models.job_models import VideoMetadata
+from backend.models.job_models import VideoMetadata, ResolvedEnhancementPlan, ProcessingSettings
 from backend.services.video_resolution_policy import VideoResolutionPolicy
 from backend.services.quality_presets import QualityPresetEngine
 from backend.services.audio_policy import AudioExportPolicy
+from backend.services.video_enhancement_policy import video_enhancement_policy
 
 logger = logging.getLogger("export_service")
 
@@ -26,35 +27,76 @@ class ExportService:
         quality_preset: str = "high",
         crf: Optional[int] = None,
         start_frame: int = 0,
-        frame_pattern: str = "frame_%06d.png"
+        frame_pattern: str = "frame_%06d.png",
+        enhancement_plan: Optional[ResolvedEnhancementPlan] = None,
+        settings: Optional[ProcessingSettings] = None,
     ) -> Path:
         """
         Reassembles processed frames into final video with deterministic scaling,
-        quality preset encoding, and lossless audio preservation.
+        single-pass TV enhancement filtering (deblock -> denoise -> deband -> scale -> sharpen),
+        and truthful conditional audio preservation.
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         input_pattern = str(frames_dir / frame_pattern)
 
-        # Calculate target dimensions
-        target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
-            metadata.width, metadata.height, resolution
-        )
+        plan = enhancement_plan
+        if plan is None and settings is not None:
+            # Resolve plan on the fly from settings and metadata
+            qa = metadata.quality_analysis
+            if qa is None:
+                from backend.services.video_quality_analyzer import video_quality_analyzer
+                qa = video_quality_analyzer.analyze_video(
+                    video_path=original_video_path,
+                    width=metadata.width,
+                    height=metadata.height,
+                    fps=metadata.fps,
+                    total_frames=metadata.total_frames,
+                    bitrate=metadata.size_bytes * 8 // max(1, int(metadata.duration)) if metadata.duration else None,
+                    codec_name=metadata.codec,
+                    sample_count=8
+                )
+            plan = video_enhancement_policy.resolve_enhancement_plan(
+                analysis=qa,
+                settings=settings,
+                media_analysis=metadata.media_analysis,
+                source_width=metadata.width,
+                source_height=metadata.height,
+                source_fps=metadata.fps,
+                audio_status=metadata.audio_policy
+            )
 
-        # Build in-flight video filter chain
-        vf_chain = VideoResolutionPolicy.build_video_filter_chain(
-            metadata.width, metadata.height, target_w, target_h, scaler, sharpen, sharpen_strength
-        )
+        if plan:
+            target_w = plan.target_width
+            target_h = plan.target_height
+            vf_chain = plan.full_vf_filter
+            encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+                enhancement_plan=plan,
+                width=target_w,
+                height=target_h,
+                fps=metadata.fps,
+            )
+        else:
+            # Calculate target dimensions
+            target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
+                metadata.width, metadata.height, resolution
+            )
 
-        # Build encoder arguments
-        encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
-            codec_choice=codec or "auto",
-            preset_choice=quality_preset or "high",
-            width=target_w,
-            height=target_h,
-            fps=metadata.fps,
-            crf_override=crf,
-            color_metadata=metadata.color
-        )
+            # Build in-flight video filter chain
+            vf_chain = VideoResolutionPolicy.build_video_filter_chain(
+                metadata.width, metadata.height, target_w, target_h, scaler, sharpen, sharpen_strength
+            )
+
+            # Build encoder arguments
+            encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+                codec_choice=codec or "auto",
+                preset_choice=quality_preset or "high",
+                width=target_w,
+                height=target_h,
+                fps=metadata.fps,
+                crf_override=crf,
+                color_metadata=metadata.color
+            )
+
 
         # Check if original video has audio streams
         has_audio = len(metadata.audio_streams) > 0

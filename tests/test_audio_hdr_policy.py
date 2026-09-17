@@ -472,3 +472,4 @@ def test_hdr_acknowledged_processing(synthetic_hdr10_video):
         assert job.hdr_status.is_hdr is True
 
     asyncio.run(_run())
+

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   VideoMetadata, MaskGeometry, ProcessingSettings, JobManifest,
-  EstimationResponse, RectSelection, GeminiDetectResponse
+  EstimationResponse, RectSelection, GeminiDetectResponse,
+  SourceQualityAnalysis, ResolvedEnhancementPlan
 } from './types';
 import { CanvasEditor } from './components/CanvasEditor';
 import { ComparisonSlider } from './components/ComparisonSlider';
@@ -73,7 +74,20 @@ export default function App() {
     preserve_audio: true,
     allow_hdr_sdr_processing: false,
     start_frame: 0,
+    // TV Enhancement Engine
+    enhancement_mode: 'tv_enhanced',
+    performance_mode: 'balanced',
+    playback_target: 'modern_4k_tv',
+    deblock_mode: 'auto',
+    denoise_mode: 'auto',
+    deband_mode: 'auto',
+    sharpen_mode: 'auto',
+    pixel_format_mode: 'auto',
+    grain_preservation: true,
   });
+
+  // TV Enhancement UI state
+  const [showQualityAnalysis, setShowQualityAnalysis] = useState<boolean>(false);
 
   // Interactive Selection Drag State on Video Preview
   const [isSelectingBox, setIsSelectingBox] = useState<boolean>(false);
@@ -912,6 +926,239 @@ export default function App() {
                     </div>
                   )
                 )}
+                {/* ── TV ENHANCEMENT MODE SWITCHER ───────────────────────── */}
+                {!isJobProcessing && !isJobCompleted && (() => {
+                  const qa: SourceQualityAnalysis | undefined =
+                    videoMetadata.quality_analysis || videoMetadata.media_analysis?.quality_analysis;
+                  const plan: ResolvedEnhancementPlan | undefined =
+                    estimation?.enhancement_plan || videoMetadata.enhancement_plan || videoMetadata.media_analysis?.enhancement_plan;
+
+                  const ratingColor = (r?: string) => {
+                    if (r === 'EXCELLENT') return 'text-emerald-400';
+                    if (r === 'GOOD') return 'text-blue-400';
+                    if (r === 'FAIR') return 'text-amber-400';
+                    if (r === 'POOR') return 'text-rose-400';
+                    return 'text-slate-400';
+                  };
+                  const ratingBg = (r?: string) => {
+                    if (r === 'EXCELLENT') return 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300';
+                    if (r === 'GOOD') return 'bg-blue-500/10 border-blue-500/25 text-blue-300';
+                    if (r === 'FAIR') return 'bg-amber-500/10 border-amber-500/25 text-amber-300';
+                    if (r === 'POOR') return 'bg-rose-500/10 border-rose-500/25 text-rose-300';
+                    return 'bg-slate-800 border-slate-700 text-slate-400';
+                  };
+
+                  return (
+                    <div className="space-y-3">
+                      {/* Enhancement Mode 3-way Switcher */}
+                      <div className="p-3.5 bg-[#080c14] border border-violet-900/40 rounded-xl space-y-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-violet-300 font-bold text-[11px]">
+                            <Monitor size={13} />
+                            <span>TV Enhancement Engine</span>
+                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">LOCAL • NON-AI</span>
+                          </div>
+                          {plan && (
+                            <span className="text-[9px] font-mono text-violet-300 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded">
+                              {plan.video_encoder} • {plan.bit_depth}-bit • CRF {plan.crf ?? '—'}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* 3-Way Mode Switcher */}
+                        <div className="flex items-center bg-[#0d121d] p-1 rounded-xl border border-slate-800">
+                          {(['preserve', 'tv_enhanced', 'archive'] as const).map((mode) => {
+                            const labels: Record<string, string> = {
+                              preserve: '⚡ Preserve',
+                              tv_enhanced: '📺 TV Enhanced',
+                              archive: '🗄 Archive',
+                            };
+                            const descs: Record<string, string> = {
+                              preserve: 'Source quality only',
+                              tv_enhanced: 'Optimized for 4K TVs',
+                              archive: 'ProRes / lossless HEVC',
+                            };
+                            const isActive = (settings.enhancement_mode || 'tv_enhanced') === mode;
+                            return (
+                              <button
+                                key={mode}
+                                onClick={() => setSettings({ ...settings, enhancement_mode: mode })}
+                                className={`flex-1 py-1.5 px-2 rounded-lg text-center transition-all ${
+                                  isActive
+                                    ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                                title={descs[mode]}
+                              >
+                                <div className="text-[11px] font-semibold">{labels[mode]}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Performance Tier + Playback Target Row */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400 block mb-1">Performance Tier</label>
+                            <select
+                              value={settings.performance_mode || 'balanced'}
+                              onChange={(e) => setSettings({ ...settings, performance_mode: e.target.value as any })}
+                              className="w-full bg-[#0d121d] text-[11px] text-slate-200 rounded-lg p-1.5 border border-slate-700 focus:outline-none focus:border-violet-500"
+                            >
+                              <option value="fast">⚡ Fast (Hardware)</option>
+                              <option value="balanced">⚖ Balanced (libx265)</option>
+                              <option value="best_quality">🏆 Best Quality (libx265)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-semibold text-slate-400 block mb-1">Playback Target</label>
+                            <select
+                              value={settings.playback_target || 'modern_4k_tv'}
+                              onChange={(e) => setSettings({ ...settings, playback_target: e.target.value as any })}
+                              className="w-full bg-[#0d121d] text-[11px] text-slate-200 rounded-lg p-1.5 border border-slate-700 focus:outline-none focus:border-violet-500"
+                            >
+                              <option value="modern_4k_tv">📺 Modern 4K TV (10-bit)</option>
+                              <option value="maximum_compatibility">📱 Max Compatibility (8-bit)</option>
+                              <option value="editing_archive">🎛 Editing Archive (ProRes)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Grain Preservation Toggle */}
+                        <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer border-t border-slate-800 pt-2">
+                          <input
+                            type="checkbox"
+                            checked={settings.grain_preservation !== false}
+                            onChange={(e) => setSettings({ ...settings, grain_preservation: e.target.checked })}
+                            className="accent-violet-500 rounded"
+                          />
+                          <span><strong className="text-slate-200">Grain Protection</strong> — skip auto-denoise when film texture detected</span>
+                        </label>
+                      </div>
+
+                      {/* Source Quality Analysis Card (collapsible) */}
+                      {qa && (
+                        <div className="p-3.5 bg-[#080c14] border border-slate-800 rounded-xl space-y-2.5 text-xs">
+                          <button
+                            onClick={() => setShowQualityAnalysis(v => !v)}
+                            className="w-full flex items-center justify-between text-left"
+                          >
+                            <div className="flex items-center gap-2 text-slate-300 font-semibold">
+                              <Activity size={13} className="text-violet-400" />
+                              <span>Source Quality Analysis</span>
+                              <span className="text-[9px] font-mono text-violet-300 bg-violet-500/10 border border-violet-500/20 px-1.5 py-0.5 rounded">
+                                {qa.frames_sampled} frames • {qa.content_type_hint || 'AUTO'}
+                              </span>
+                              {qa.grain_or_texture_uncertain && (
+                                <span className="text-[9px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded">
+                                  🌾 Grain Detected
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[11px] font-bold font-mono px-2 py-0.5 rounded border ${
+                                qa.overall_quality_score >= 80 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' :
+                                qa.overall_quality_score >= 60 ? 'bg-blue-500/10 border-blue-500/25 text-blue-300' :
+                                qa.overall_quality_score >= 40 ? 'bg-amber-500/10 border-amber-500/25 text-amber-300' :
+                                'bg-rose-500/10 border-rose-500/25 text-rose-300'
+                              }`}>
+                                Q: {Math.round(qa.overall_quality_score)}
+                              </span>
+                              <ChevronRight
+                                size={13}
+                                className={`text-slate-500 transition-transform ${showQualityAnalysis ? 'rotate-90' : ''}`}
+                              />
+                            </div>
+                          </button>
+
+                          {showQualityAnalysis && (
+                            <div className="space-y-2 pt-1 border-t border-slate-800">
+                              {/* Metrics Grid */}
+                              <div className="grid grid-cols-2 gap-2">
+                                {[
+                                  { label: 'Blockiness', metric: qa.blockiness },
+                                  { label: 'Noise / Grain', metric: qa.noise_grain },
+                                  { label: 'Banding', metric: qa.banding },
+                                  { label: 'Sharpness', metric: qa.sharpness },
+                                ].map(({ label, metric }) => metric && (
+                                  <div key={label} className={`px-2.5 py-1.5 rounded-lg border ${ratingBg(metric.rating)} flex items-center justify-between`}>
+                                    <span className="font-semibold">{label}</span>
+                                    <span className="font-mono text-[10px]">{metric.rating}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              {qa.bpppf !== undefined && (
+                                <div className="text-[10px] font-mono text-slate-400 pt-0.5">
+                                  Bitrate density: {qa.bpppf.toFixed(4)} bpppf
+                                </div>
+                              )}
+                              {/* Cleanup Recommendations */}
+                              {qa.recommended_cleanup?.reasons && qa.recommended_cleanup.reasons.length > 0 && (
+                                <div className="pt-1 border-t border-slate-800 space-y-1">
+                                  <div className="text-[10px] font-semibold text-slate-400">Recommended Actions:</div>
+                                  {qa.recommended_cleanup.reasons.map((r, i) => (
+                                    <div key={i} className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0" />
+                                      {r}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Resolved Enhancement Plan Card */}
+                      {plan && (
+                        <div className="p-3.5 bg-[#080c14] border border-slate-800 rounded-xl text-xs space-y-2">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2 text-slate-300 font-semibold">
+                              <Cpu size={13} className="text-violet-400" />
+                              <span>Resolved Enhancement Plan</span>
+                            </div>
+                            <div className="flex gap-1.5 flex-wrap justify-end">
+                              {plan.deblock_applied && <span className="text-[9px] font-mono px-1.5 py-0.5 bg-blue-500/10 border border-blue-500/20 text-blue-300 rounded">Deblock</span>}
+                              {plan.denoise_applied && <span className="text-[9px] font-mono px-1.5 py-0.5 bg-blue-500/10 border border-blue-500/20 text-blue-300 rounded">Denoise</span>}
+                              {plan.deband_applied && <span className="text-[9px] font-mono px-1.5 py-0.5 bg-blue-500/10 border border-blue-500/20 text-blue-300 rounded">Deband</span>}
+                              {plan.sharpen_applied && <span className="text-[9px] font-mono px-1.5 py-0.5 bg-blue-500/10 border border-blue-500/20 text-blue-300 rounded">Sharpen</span>}
+                              {!plan.deblock_applied && !plan.denoise_applied && !plan.deband_applied && !plan.sharpen_applied && (
+                                <span className="text-[9px] font-mono px-1.5 py-0.5 bg-slate-800 border border-slate-700 text-slate-400 rounded">No Cleanup</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Plan Details Row */}
+                          <div className="flex flex-wrap gap-2 text-[10px] font-mono">
+                            <span className="px-2 py-0.5 bg-violet-500/10 border border-violet-500/20 text-violet-300 rounded">
+                              {plan.video_encoder}
+                            </span>
+                            <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 text-slate-300 rounded">
+                              {plan.pixel_format} ({plan.bit_depth}-bit)
+                            </span>
+                            {plan.crf !== undefined && plan.crf !== null && (
+                              <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 text-slate-300 rounded">
+                                CRF {plan.crf}
+                              </span>
+                            )}
+                            {plan.scaler_applied && (
+                              <span className="px-2 py-0.5 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 rounded">
+                                {plan.source_width}×{plan.source_height} → {plan.target_width}×{plan.target_height}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* FFmpeg filter chain display */}
+                          {plan.full_vf_filter && (
+                            <div className="text-[9px] font-mono text-slate-500 bg-[#050810] border border-slate-800/60 rounded p-2 overflow-x-auto whitespace-nowrap leading-relaxed">
+                              {plan.full_vf_filter}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* OPTIONAL EXPANDABLE UPSCALE & CODEC PANEL */}
                 {showExportOptions && (

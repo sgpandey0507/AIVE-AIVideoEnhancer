@@ -279,6 +279,37 @@ class VideoService:
         rate_mode = "VFR" if is_vfr else "CFR"
         summary_label = f"{width}×{height} ({aspect_category}) • {fps:.2f} FPS {rate_mode} • {v_detailed.codec_name.upper()} • {hdr_format} ({hdr_status.bit_depth}-bit) • {audio_summary}"
 
+        # Deterministic Source Quality Analysis
+        quality_analysis = None
+        enhancement_plan = None
+        try:
+            from backend.services.video_quality_analyzer import video_quality_analyzer
+            from backend.services.video_enhancement_policy import video_enhancement_policy
+            from backend.models.job_models import ProcessingSettings
+
+            bitrate_for_analysis = int(format_info.get("bit_rate", 0)) if format_info.get("bit_rate") else (size_bytes * 8 // max(1, int(duration)) if duration > 0 else None)
+            quality_analysis = video_quality_analyzer.analyze_video(
+                video_path=file_path,
+                width=width,
+                height=height,
+                fps=fps,
+                total_frames=total_frames,
+                bitrate=bitrate_for_analysis,
+                codec_name=v_detailed.codec_name,
+                sample_count=16
+            )
+            default_settings = ProcessingSettings()
+            enhancement_plan = video_enhancement_policy.resolve_enhancement_plan(
+                analysis=quality_analysis,
+                settings=default_settings,
+                source_width=width,
+                source_height=height,
+                source_fps=fps,
+                audio_status=primary_audio_policy
+            )
+        except Exception as e:
+            logger.warning(f"Could not perform quality analysis during probe: {e}")
+
         media_analysis = MediaAnalysis(
             format_name=format_info.get("format_name", "mp4"),
             format_long_name=format_info.get("format_long_name"),
@@ -290,7 +321,9 @@ class VideoService:
             aspect_ratio_category=aspect_category,
             summary_label=summary_label,
             hdr_status=hdr_status,
-            audio_policy=primary_audio_policy
+            audio_policy=primary_audio_policy,
+            quality_analysis=quality_analysis,
+            enhancement_plan=enhancement_plan
         )
 
         return VideoMetadata(
@@ -311,8 +344,11 @@ class VideoService:
             color=color_meta,
             hdr_status=hdr_status,
             audio_policy=primary_audio_policy,
-            media_analysis=media_analysis
+            media_analysis=media_analysis,
+            quality_analysis=quality_analysis,
+            enhancement_plan=enhancement_plan
         )
+
 
     @staticmethod
     def check_disk_space(required_mb: float, target_dir: Path = TEMP_DIR) -> bool:

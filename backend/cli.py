@@ -25,6 +25,7 @@ def print_banner():
     print(f"\n=======================================================")
     print(f" {APP_NAME} v{APP_VERSION}")
     print(f" Engine: {ENGINE_MODE}")
+    print(f" Quality System: Deterministic TV & Signal Restoration Engine (0% AI)")
     print(f" Hardware Acceleration: {'Apple Silicon VideoToolbox' if HAS_VIDEOTOOLBOX else 'Software CPU (libx264)'}")
     print(f"=======================================================\n")
 
@@ -60,6 +61,38 @@ def cmd_inspect(args):
     else:
         print(f" Dynamic Range:       SDR (8-bit Standard Dynamic Range)")
 
+    # Source Video Quality Analysis
+    qa = meta.quality_analysis
+    if qa:
+        print("\n----------- SOURCE QUALITY ANALYSIS (0% AI) ----")
+        print(f" Overall Score:       {qa.overall_quality_score:.1f} / 100 ({qa.content_type_hint})")
+        print(f" Blockiness (8x8):    {qa.blockiness.score:.3f} [{qa.blockiness.rating}] - {qa.blockiness.details}")
+        grain_warn = " (Natural Grain Protected)" if qa.grain_or_texture_uncertain else ""
+        print(f" Noise & Grain:       {qa.noise_grain.score:.3f} [{qa.noise_grain.rating}]{grain_warn} - {qa.noise_grain.details}")
+        print(f" Color Banding:       {qa.banding.score:.3f} [{qa.banding.rating}] - {qa.banding.details}")
+        print(f" Sharpness / Detail:  {qa.sharpness.score:.3f} [{qa.sharpness.rating}] - {qa.sharpness.details}")
+        print(f" Motion Magnitude:    {qa.motion_magnitude.score:.3f} [{qa.motion_magnitude.rating}] - {qa.motion_magnitude.details}")
+        print(f" Bitrate Adequacy:    {qa.bpppf:.4f} bpppf [{qa.bitrate_adequacy.rating}] - {qa.bitrate_adequacy.details}")
+        
+        plan = qa.recommended_cleanup
+        print(f" Cleanup Rec:         Deblock: {'YES' if plan.deblock_enabled else 'NO'} | Denoise: {'YES' if plan.denoise_enabled else 'NO'} | Deband: {'YES' if plan.deband_enabled else 'NO'} | Sharpen: {'YES' if plan.sharpen_enabled else 'NO'}")
+        if plan.reasons:
+            for r in plan.reasons:
+                print(f"   • {r}")
+
+    # TV Enhancement Plan
+    ep = meta.enhancement_plan
+    if ep:
+        print("\n----------- RESOLVED TV ENHANCEMENT PLAN -------")
+        print(f" Primary Mode:        {ep.enhancement_mode.upper()} (Target: {ep.playback_target})")
+        print(f" Scaler Target:       {ep.target_width} × {ep.target_height} ({'Active' if ep.scaler_applied else '1:1 Native'})")
+        print(f" Filter Graph:        {ep.full_vf_filter or 'None (Direct Passthrough)'}")
+        print(f" Video Encoder:       {ep.video_encoder} (Preset: {ep.encoder_preset}, CRF: {ep.crf}, Format: {ep.pixel_format})")
+        print(f" Audio Policy:        {ep.audio_action} ({ep.audio_codec or 'copy'})")
+        if ep.reasons:
+            for r in ep.reasons:
+                print(f"   • {r}")
+
     print("\n---------------- AUDIO STREAMS -----------------")
     if meta.media_analysis and meta.media_analysis.audio_streams:
         for idx, a in enumerate(meta.media_analysis.audio_streams):
@@ -73,7 +106,6 @@ def cmd_inspect(args):
         print(" (No audio stream present in media container)")
 
     print("\n---------------- WATERMARK SCAN ----------------")
-    # Extract sample frame to check watermark presence
     cap = cv2.VideoCapture(str(video_path))
     if cap.isOpened():
         ret, frame = cap.read()
@@ -155,6 +187,14 @@ def cmd_remove(args):
         reverse_alpha_gain=gain,
         reverse_alpha_profile=profile,
         apply_footprint_polish=not args.no_polish,
+        enhancement_mode=args.mode,
+        performance_mode=args.performance,
+        playback_target=args.target,
+        deblock_mode=args.deblock,
+        denoise_mode=args.denoise,
+        deband_mode=args.deband,
+        sharpen_mode=args.sharpen_mode,
+        pixel_format_mode=args.pixel_format,
         export_resolution=args.resolution,
         export_scaler=args.scaler,
         export_sharpen=args.sharpen,
@@ -168,6 +208,17 @@ def cmd_remove(args):
         end_frame=args.end_frame
     )
 
+    from backend.services.video_enhancement_policy import video_enhancement_policy
+    resolved_plan = video_enhancement_policy.resolve_enhancement_plan(
+        analysis=meta.quality_analysis,
+        settings=settings,
+        media_analysis=meta.media_analysis,
+        source_width=meta.width,
+        source_height=meta.height,
+        source_fps=meta.fps,
+        audio_status=meta.audio_policy
+    )
+
     audio_info = meta.audio_policy or (meta.media_analysis.audio_policy if meta.media_analysis else None)
     if audio_info:
         audio_line = f"copied ({audio_info.source_codec} -> {audio_info.output_codec})" if audio_info.action == "COPIED" else f"transcoded ({audio_info.source_codec} -> {audio_info.output_codec})" if audio_info.action == "TRANSCODED" else "none"
@@ -175,11 +226,18 @@ def cmd_remove(args):
         audio_line = "auto"
 
     print(f"\nConfiguration:")
-    print(f" - Watermark ROI: [{wx}, {wy}, {ww}×{wh}] (Gain: {gain * 100:.0f}%, Profile: {profile})")
-    print(f" - Target Resolution: {args.resolution.upper()} (Scaler: {args.scaler.upper()})")
-    print(f" - Codec & Quality: {args.codec.upper()} ({args.preset.upper()})")
-    print(f" - Audio Action: {audio_line}")
-    print(f" - Polish Filter: {'Active' if not args.no_polish else 'Disabled'}")
+    print(f" - Enhancement Mode:  {settings.enhancement_mode.upper()} (Target: {settings.playback_target})")
+    print(f" - Performance Tier:  {settings.performance_mode.upper()}")
+    print(f" - Watermark ROI:     [{wx}, {wy}, {ww}×{wh}] (Gain: {gain * 100:.0f}%, Profile: {profile})")
+    print(f" - Target Output:     {resolved_plan.target_width}×{resolved_plan.target_height} (Scaler: {args.scaler.upper()})")
+    print(f" - Filter Pipeline:   {resolved_plan.full_vf_filter or 'Direct Passthrough'}")
+    print(f" - Video Encoder:     {resolved_plan.video_encoder} ({resolved_plan.pixel_format}, Preset: {resolved_plan.encoder_preset}, CRF: {resolved_plan.crf})")
+    print(f" - Audio Action:      {audio_line}")
+    print(f" - Polish Filter:     {'Active' if not args.no_polish else 'Disabled'}")
+
+    if getattr(args, "dry_run", False):
+        print("\n[DRY RUN] Plan resolved successfully. Exiting without processing.")
+        return
 
     async def _async_remove():
         manifest = job_manager.start_job(meta, geom, settings)
@@ -281,7 +339,7 @@ def cmd_benchmark(args):
 def main():
     print_banner()
     parser = argparse.ArgumentParser(
-        description="Midyim Gemini Watermark Remover - Local Non-AI Video Restoration",
+        description="Midyim Gemini Watermark Remover - Local Non-AI Video Restoration & TV Enhancement Engine",
         prog="gwr"
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
@@ -294,6 +352,15 @@ def main():
     p_remove = subparsers.add_parser("remove", help="Remove watermark from video with single-pass deterministic export")
     p_remove.add_argument("video", help="Path to input video file")
     p_remove.add_argument("-o", "--output", help="Output file path (default: <name>_clean.mp4)")
+    p_remove.add_argument("-m", "--mode", default="tv_enhanced", choices=["tv_enhanced", "preserve", "archive"], help="Primary enhancement mode (tv_enhanced, preserve, archive)")
+    p_remove.add_argument("-p", "--performance", default="balanced", choices=["fast", "balanced", "best_quality"], help="Performance tier (fast, balanced, best_quality)")
+    p_remove.add_argument("-t", "--target", default="modern_4k_tv", choices=["modern_4k_tv", "maximum_compatibility", "editing_archive"], help="Playback display target")
+    p_remove.add_argument("--deblock", default="auto", choices=["auto", "off", "light", "medium", "strong"], help="Deblocking filter mode")
+    p_remove.add_argument("--denoise", default="auto", choices=["auto", "off", "light", "medium", "strong"], help="Denoising filter mode (with film grain guard)")
+    p_remove.add_argument("--deband", default="auto", choices=["auto", "off", "light", "medium", "strong"], help="Debanding filter mode")
+    p_remove.add_argument("--sharpen-mode", default="auto", choices=["auto", "off", "light", "medium", "strong"], help="Sharpening mode")
+    p_remove.add_argument("--pixel-format", default="auto", choices=["auto", "10bit_sdr", "8bit"], help="Pixel format & bit depth")
+    p_remove.add_argument("--dry-run", action="store_true", help="Inspect and display resolved TV enhancement plan without processing")
     p_remove.add_argument("--gain", type=float, default=None, help="Reverse Alpha gain multiplier (e.g. 0.45, 0.55, 1.0)")
     p_remove.add_argument("--profile", default=None, help="Alpha template profile (auto, 96, 48, 36, veo_text)")
     p_remove.add_argument("--resolution", default="original", help="Output resolution (original, 720p, 1080p, 1440p, 4k, 1.5x, 2x)")
@@ -326,3 +393,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

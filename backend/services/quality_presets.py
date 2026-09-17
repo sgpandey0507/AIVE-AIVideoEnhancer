@@ -78,19 +78,71 @@ class QualityPresetEngine:
         height: int = 1080,
         fps: float = 30.0,
         crf_override: Optional[int] = None,
-        color_metadata: Optional[ColorMetadata] = None
+        color_metadata: Optional[ColorMetadata] = None,
+        enhancement_plan: Optional[Any] = None,
     ) -> Tuple[List[str], str]:
         """
         Builds encoder arguments for FFmpeg single-pass encode.
+        Supports direct integration with ResolvedEnhancementPlan.
         Returns: (ffmpeg_args_list, resolved_codec_name)
         """
+        if enhancement_plan:
+            encoder = enhancement_plan.video_encoder
+            args = ["-c:v", encoder]
+
+            if encoder in ["libx265", "libx264"]:
+                if enhancement_plan.crf is not None:
+                    args.extend(["-crf", str(enhancement_plan.crf)])
+                if enhancement_plan.encoder_preset:
+                    args.extend(["-preset", str(enhancement_plan.encoder_preset)])
+                if encoder == "libx265":
+                    args.extend(["-tag:v", "hvc1"])
+            elif encoder in ["hevc_videotoolbox", "h264_videotoolbox"]:
+                if enhancement_plan.bitrate_target:
+                    args.extend(["-b:v", enhancement_plan.bitrate_target])
+                else:
+                    mbps = QualityPresetEngine.calculate_bitrate_mbps(
+                        width, height, fps, "high", "hevc" if "hevc" in encoder else "h264"
+                    )
+                    args.extend(["-b:v", f"{int(mbps * 1000)}k"])
+                args.extend(["-allow_sw", "1"])
+                if "hevc" in encoder:
+                    args.extend(["-tag:v", "hvc1"])
+            elif "prores" in encoder:
+                profile_num = "3"  # HQ
+                args.extend(["-profile:v", profile_num])
+
+            # Pixel Format
+            args.extend(["-pix_fmt", enhancement_plan.pixel_format or "yuv420p"])
+
+            # Color Tags
+            args.extend([
+                "-color_primaries", enhancement_plan.color_primaries or "bt709",
+                "-color_trc", enhancement_plan.color_transfer or "bt709",
+                "-colorspace", enhancement_plan.color_space or "bt709",
+                "-color_range", enhancement_plan.color_range or "tv"
+            ])
+
+            return args, encoder
+
+        # Fallback to standard preset calculation
         choice = codec_choice.lower().strip()
         preset = preset_choice.lower().strip()
         args = []
 
         # Resolve Codec
         if choice in ["hevc", "h265", "x265"]:
-            if HAS_HEVC_VIDEOTOOLBOX:
+            if HAS_LIBX265:
+                resolved_codec = "libx265"
+                crf_val = crf_override if crf_override is not None else (16 if preset == "max" else 18 if preset == "high" else 22)
+                args.extend([
+                    "-c:v", "libx265",
+                    "-crf", str(crf_val),
+                    "-preset", "medium",
+                    "-tag:v", "hvc1",
+                    "-pix_fmt", "yuv420p10le"
+                ])
+            elif HAS_HEVC_VIDEOTOOLBOX:
                 resolved_codec = "hevc_videotoolbox"
                 mbps = QualityPresetEngine.calculate_bitrate_mbps(width, height, fps, preset, "hevc")
                 args.extend([
@@ -98,16 +150,6 @@ class QualityPresetEngine:
                     "-b:v", f"{int(mbps * 1000)}k",
                     "-tag:v", "hvc1",
                     "-allow_sw", "1",
-                    "-pix_fmt", "yuv420p"
-                ])
-            elif HAS_LIBX265:
-                resolved_codec = "libx265"
-                crf_val = crf_override if crf_override is not None else (16 if preset == "max" else 19 if preset == "high" else 24)
-                args.extend([
-                    "-c:v", "libx265",
-                    "-crf", str(crf_val),
-                    "-preset", "medium",
-                    "-tag:v", "hvc1",
                     "-pix_fmt", "yuv420p"
                 ])
             else:
@@ -174,4 +216,5 @@ class QualityPresetEngine:
                     args.extend(["-color_range", "pc" if color_metadata.color_range == "pc" else "tv"])
 
         return args, resolved_codec
+
 
