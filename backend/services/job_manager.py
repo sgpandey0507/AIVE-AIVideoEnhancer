@@ -619,8 +619,9 @@ class JobManager:
                         "-map", "0:v:0",
                         "-map", "1:a:0?",
                         "-c:v", "copy",
-                        "-tag:v", "hvc1",
                     ]
+                    if encoder in ("libx265", "hevc_videotoolbox"):
+                        remux_cmd.extend(["-tag:v", "hvc1"])
                     remux_cmd.extend(audio_pol.ffmpeg_args)
                     remux_cmd.extend(["-avoid_negative_ts", "make_zero", "-shortest", str(final_output)])
                     await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
