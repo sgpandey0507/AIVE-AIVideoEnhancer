@@ -24,6 +24,7 @@ import { probeWebGPUCapabilities } from './engine/capability';
 import { resolveProcessingEngine } from './engine/engine_router';
 import { BrowserWebGPUEngine } from './engine/browser_engine';
 import { BrowserEnginePreview } from './components/BrowserEnginePreview';
+import { detectGeminiWatermarkClientSide } from './engine/gemini_detector';
 import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
 
 export default function App() {
@@ -109,11 +110,13 @@ export default function App() {
     sharpen_mode: 'auto',
     pixel_format_mode: 'auto',
     grain_preservation: true,
-    processing_engine: 'auto',
+    processing_engine: 'server',
     dynamic_range_mode: 'preserve',
     hdr_style: 'bright',
     hdr_peak: 600,
   });
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   // TV Enhancement UI state
   const [showQualityAnalysis, setShowQualityAnalysis] = useState<boolean>(false);
@@ -187,14 +190,68 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isPlaying, videoMetadata]);
 
-  // Handle Video Upload
+  // Handle Video Selection (0 Network Requests when Browser WebGPU is selected)
   const handleFileUpload = async (file: File) => {
     setErrorMessage(null);
     setActiveJob(null);
     setCleanedFrameUrl(null);
     setPreviewResultUrl(null);
+    setSelectedFile(file);
     setSettings(s => ({ ...s, allow_hdr_sdr_processing: false }));
 
+    const isBrowserMode = settings.processing_engine === 'browser_webgpu';
+
+    if (isBrowserMode) {
+      // 100% LOCAL BROWSER SOURCE INSPECTION - 0 NETWORK REQUESTS
+      const objectUrl = URL.createObjectURL(file);
+      const tempVideo = document.createElement('video');
+      tempVideo.src = objectUrl;
+
+      await new Promise((res) => {
+        tempVideo.onloadedmetadata = () => res(true);
+        tempVideo.onerror = () => res(false);
+      });
+
+      const w = tempVideo.videoWidth || 1920;
+      const h = tempVideo.videoHeight || 1080;
+      const dur = tempVideo.duration || 1.0;
+      const totalF = Math.max(1, Math.round(dur * 30));
+
+      const localMeta: VideoMetadata = {
+        video_id: `browser_local_${Date.now()}`,
+        filename: file.name,
+        file_path: file.name,
+        codec: 'h264',
+        width: w,
+        height: h,
+        fps: 30,
+        duration: dur,
+        total_frames: totalF,
+        audio_streams: [{ index: 1, codec_name: 'aac' }],
+        rotation: 0,
+        pixel_format: 'yuv420p',
+        size_bytes: file.size,
+        aspect_ratio: `${w}:${h}`,
+      };
+
+      setVideoMetadata(localMeta);
+      setCurrentFrame(Math.floor(totalF * 0.35));
+
+      // Pure Client-side Watermark Detection
+      const det = detectGeminiWatermarkClientSide({ width: w, height: h, data: new Uint8ClampedArray(0) });
+      setGeminiDetectInfo(det);
+      setMaskGeometry({
+        type: 'rect',
+        rect: { x: det.x, y: det.y, width: det.width, height: det.height },
+        dilation_px: 2,
+        feather_px: 2,
+        ghost_suppression: false,
+        semi_transparent: true,
+      });
+      return;
+    }
+
+    // NATIVE REFERENCE ENGINE: Server upload workflow
     const formData = new FormData();
     formData.append('file', file);
 
@@ -210,11 +267,8 @@ export default function App() {
       const data: VideoMetadata = await res.json();
       setVideoMetadata(data);
 
-      // Jump to middle frame (~30% into video) where logos/watermarks are usually prominent
       const initialFrame = Math.min(data.total_frames - 1, Math.max(0, Math.floor(data.total_frames * 0.35)));
       setCurrentFrame(initialFrame);
-
-      // Check if Gemini watermark exists on middle frame
       await triggerAutoDetect(data, initialFrame);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to upload video');
@@ -490,28 +544,32 @@ export default function App() {
     const engineChoice = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
 
     if (engineChoice.engine === 'browser_webgpu') {
+      if (!selectedFile) {
+        setErrorMessage('No local video file selected.');
+        return;
+      }
+
       if (removalMode === 'custom_manual' || settings.ai_provider !== 'reverse_alpha' || !settings.is_gemini_watermark) {
         setErrorMessage('Custom object/inpainting removal is not available in Browser WebGPU yet. Switch to Native Reference to use this mode.');
         return;
       }
 
-      if (videoElementRef.current) {
-        // Execute 100% Client-Side WebGPU Processing Engine
-        setIsStartingJob(true);
-        try {
-          const engine = new BrowserWebGPUEngine();
-          await engine.processVideo(
-            videoElementRef.current,
-            maskGeometry,
-            settings,
-            (prog) => setBrowserEngineProgress(prog)
-          );
-        } catch (err: any) {
-          setErrorMessage(err.message || 'Browser WebGPU execution failed.');
-          // Policy: Do not call native backend fallback on WebGPU failure
-        } finally {
-          setIsStartingJob(false);
-        }
+      // Execute 100% Client-Side Off-Main-Thread Worker WebGPU Engine
+      setIsStartingJob(true);
+      try {
+        const engine = new BrowserWebGPUEngine();
+        const cleanBlobUrl = await engine.processVideoFile(
+          selectedFile,
+          maskGeometry,
+          settings,
+          (prog) => setBrowserEngineProgress(prog)
+        );
+        setPreviewResultUrl(cleanBlobUrl);
+      } catch (err: any) {
+        setErrorMessage(err.message || 'Browser WebGPU processing could not continue.');
+        // Policy: Do not call native backend fallback on WebGPU failure
+      } finally {
+        setIsStartingJob(false);
       }
       return;
     }
