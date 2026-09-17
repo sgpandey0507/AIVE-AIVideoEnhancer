@@ -27,6 +27,7 @@ export default function App() {
 
   // Mode: Simple (1-Click) vs Advanced (Canvas Mask Editor)
   const [isAdvancedMode, setIsAdvancedMode] = useState<boolean>(false);
+  const [removalMode, setRemovalMode] = useState<'auto_gemini' | 'custom_manual'>('auto_gemini');
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   // Preview & Comparison State
@@ -343,6 +344,21 @@ export default function App() {
     if (videoMetadata && maskGeometry.rect && maskGeometry.rect.width > 10 && maskGeometry.rect.height > 10) {
       // Re-fetch cleaned frame preview on new box
       fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, maskGeometry, settings);
+    }
+  };
+
+  // Mode Switch Handlers
+  const switchToAutoGemini = () => {
+    setRemovalMode('auto_gemini');
+    if (videoMetadata) {
+      triggerAutoDetect(videoMetadata, currentFrame);
+    }
+  };
+
+  const switchToCustomManual = () => {
+    setRemovalMode('custom_manual');
+    if (videoMetadata) {
+      applyCenterPreset();
     }
   };
 
@@ -745,7 +761,7 @@ export default function App() {
             ) : (
               /* READY STATE: INTERACTIVE VIDEO FRAME + 1-CLICK REMOVE */
               <div className="w-full max-w-3xl bg-[#0f1422] border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col gap-4">
-                {/* Header with Presets */}
+                {/* Header with Mode Tabs */}
                 <div className="flex items-center justify-between pb-3 border-b border-slate-800/80">
                   <div className="flex items-center gap-2.5">
                     <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400">
@@ -761,52 +777,77 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Preset Quick Selectors */}
-                  <div className="flex items-center gap-1.5">
+                  {/* Mode Tabs */}
+                  <div className="flex items-center bg-[#090d16] p-1 rounded-xl border border-slate-800">
                     <button
-                      onClick={applyCenterPreset}
-                      className="px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg border border-slate-700 transition-all"
+                      onClick={switchToAutoGemini}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all ${
+                        removalMode === 'auto_gemini'
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      Center Title
+                      <Sparkles size={13} />
+                      <span>Auto Gemini Watermark</span>
                     </button>
                     <button
-                      onClick={() => triggerAutoDetect(videoMetadata, currentFrame)}
-                      className="px-2.5 py-1 text-[11px] font-medium bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 rounded-lg border border-blue-500/30 transition-all flex items-center gap-1"
+                      onClick={switchToCustomManual}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all ${
+                        removalMode === 'custom_manual'
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      <Sparkles size={12} />
-                      Corner Watermark
+                      <MousePointer size={13} />
+                      <span>Non-Gemini (Manual Area)</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Automatic Detection & Status Banner */}
-                <div className="px-3.5 py-2 bg-[#0a0f1d] border border-blue-900/40 rounded-xl flex items-center justify-between text-xs text-slate-300">
-                  <div className="flex items-center gap-2">
-                    <Sparkles size={14} className="text-blue-400 shrink-0" />
-                    <span>
-                      {settings.is_gemini_watermark ? (
-                        <span className="text-blue-300 font-medium">
-                          <strong className="text-white">Auto-detected:</strong> Gemini watermark identified. Ready for 1-click removal.
-                        </span>
-                      ) : (
-                        <span>Area selected for background recovery. (Drag on video to adjust if needed)</span>
-                      )}
+                {/* Status & Instructions */}
+                {removalMode === 'auto_gemini' ? (
+                  <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                    <div className="flex items-center gap-2">
+                      <Sparkles size={14} className="text-blue-400 shrink-0" />
+                      <span className="text-blue-300 font-medium">
+                        <strong className="text-white">Auto-Detection Active:</strong> Gemini / Veo watermark detected automatically. Zero area selection needed.
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg shrink-0">
+                      ✓ Ready for 1-Click Removal
                     </span>
                   </div>
-                  {maskGeometry.rect && (
-                    <span className="font-mono text-[11px] text-blue-400 bg-blue-500/15 border border-blue-500/20 px-2 py-0.5 rounded-lg shrink-0">
-                      {settings.is_gemini_watermark ? 'Auto Mask Active' : `Box: ${Math.round(maskGeometry.rect.width)}×${Math.round(maskGeometry.rect.height)}px`}
-                    </span>
-                  )}
-                </div>
+                ) : (
+                  <div className="px-3.5 py-2 bg-indigo-950/20 border border-indigo-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                    <div className="flex items-center gap-2">
+                      <MousePointer size={14} className="text-indigo-400 shrink-0" />
+                      <span>Click and drag on the video to select the unwanted area/title.</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={applyCenterPreset}
+                        className="px-2 py-0.5 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded border border-slate-700 transition-all"
+                      >
+                        Center Title
+                      </button>
+                      {maskGeometry.rect && (
+                        <span className="font-mono text-[11px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded shrink-0">
+                          {Math.round(maskGeometry.rect.width)}×{Math.round(maskGeometry.rect.height)}px
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Interactive Video Frame / Comparison Viewer */}
                 <div
                   ref={videoContainerRef}
-                  onMouseDown={handleBoxMouseDown}
-                  onMouseMove={handleBoxMouseMove}
-                  onMouseUp={handleBoxMouseUp}
-                  className="w-full aspect-video rounded-xl overflow-hidden bg-black border border-slate-800 relative shadow-inner cursor-crosshair select-none"
+                  onMouseDown={removalMode === 'custom_manual' ? handleBoxMouseDown : undefined}
+                  onMouseMove={removalMode === 'custom_manual' ? handleBoxMouseMove : undefined}
+                  onMouseUp={removalMode === 'custom_manual' ? handleBoxMouseUp : undefined}
+                  className={`w-full aspect-video rounded-xl overflow-hidden bg-black border border-slate-800 relative shadow-inner select-none ${
+                    removalMode === 'custom_manual' ? 'cursor-crosshair' : 'cursor-default'
+                  }`}
                 >
                   {cleanedFrameUrl ? (
                     <ComparisonSlider
@@ -823,8 +864,8 @@ export default function App() {
                     />
                   )}
 
-                  {/* Live Selection Rectangle Highlight */}
-                  {maskGeometry.rect && maskGeometry.rect.width > 2 && videoContainerRef.current && (
+                  {/* Live Selection Rectangle Highlight - ONLY shown in Non-Gemini manual mode */}
+                  {removalMode === 'custom_manual' && maskGeometry.rect && maskGeometry.rect.width > 2 && videoContainerRef.current && (
                     <div
                       style={{
                         left: `${(maskGeometry.rect.x / videoMetadata.width) * 100}%`,
@@ -832,9 +873,9 @@ export default function App() {
                         width: `${(maskGeometry.rect.width / videoMetadata.width) * 100}%`,
                         height: `${(maskGeometry.rect.height / videoMetadata.height) * 100}%`,
                       }}
-                      className="absolute border-2 border-blue-400 bg-blue-500/20 pointer-events-none rounded shadow-[0_0_15px_rgba(56,189,248,0.4)]"
+                      className="absolute border-2 border-indigo-400 bg-indigo-500/20 pointer-events-none rounded shadow-[0_0_15px_rgba(99,102,241,0.4)]"
                     >
-                      <div className="absolute top-1 left-1 bg-blue-600 text-white text-[9px] font-mono px-1 rounded">
+                      <div className="absolute top-1 left-1 bg-indigo-600 text-white text-[9px] font-mono px-1 rounded">
                         Selected Region
                       </div>
                     </div>
