@@ -291,6 +291,8 @@ class HighBitDepthFramePipeline:
             preset = encoder_preset or ("fast" if target_w >= 2560 else "medium")
             crf_val = str(crf or 18)
             cmd_encode.extend(["-crf", crf_val, "-preset", preset])
+            if video_encoder == "libx265":
+                cmd_encode.extend(["-tag:v", "hvc1"])
         elif video_encoder == "hevc_videotoolbox":
             cmd_encode.extend(["-b:v", "25M", "-tag:v", "hvc1"])
             if is_convert_hdr10 or out_transfer == "smpte2084":
