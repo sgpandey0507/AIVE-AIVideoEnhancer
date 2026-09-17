@@ -92,6 +92,24 @@ export default function App() {
   // TV Enhancement UI state
   const [showQualityAnalysis, setShowQualityAnalysis] = useState<boolean>(false);
 
+  // Toast Notification State for Dynamic Range selection
+  const [toast, setToast] = useState<{
+    type: 'info' | 'success' | 'warning';
+    title: string;
+    message: string;
+  } | null>(null);
+
+  const showToast = (type: 'info' | 'success' | 'warning', title: string, message: string) => {
+    setToast({ type, title, message });
+  };
+
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(null), 6000);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+
   // Interactive Selection Drag State on Video Preview
   const [isSelectingBox, setIsSelectingBox] = useState<boolean>(false);
   const [boxStart, setBoxStart] = useState<{ x: number; y: number } | null>(null);
@@ -1054,7 +1072,29 @@ export default function App() {
                                     <button
                                       key={item.id}
                                       type="button"
-                                      onClick={() => setSettings({ ...settings, dynamic_range_mode: item.id as any })}
+                                      onClick={() => {
+                                        const mode = item.id as any;
+                                        setSettings({ ...settings, dynamic_range_mode: mode });
+                                        if (mode === 'preserve') {
+                                          showToast(
+                                            'info',
+                                            '🌿 Preserve SDR (Recommended Default)',
+                                            'Keeps 100% of original vibrant sky-blue colors, crisp graphics, and contrast without darkening or gamma compression. Best for laptop screens, YouTube, and standard web playback.'
+                                          );
+                                        } else if (mode === 'enhanced_sdr') {
+                                          showToast(
+                                            'info',
+                                            '✨ Enhanced SDR (10-bit Gradient Precision)',
+                                            'Encodes in 10-bit color depth (yuv420p10le) to eliminate gradient banding on modern displays while keeping standard bright SDR color mapping.'
+                                          );
+                                        } else if (mode === 'convert_hdr10') {
+                                          showToast(
+                                            'warning',
+                                            '📺 Converted HDR10 (For 4K HDR TVs & OLEDs)',
+                                            'Expands SDR highlights into a 10-bit BT.2020 PQ presentation designed for HDR TVs. Note: On standard laptop screens, HDR PQ midtones will appear darker/greyer than SDR.'
+                                          );
+                                        }
+                                      }}
                                       className={`py-1.5 px-1.5 rounded-lg text-center transition-all ${
                                         isActive
                                           ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
@@ -1507,6 +1547,43 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Dynamic Range Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 max-w-md w-full animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div className={`p-4 rounded-2xl shadow-2xl border backdrop-blur-xl flex items-start gap-3 ${
+            toast.type === 'warning'
+              ? 'bg-[#1a1307]/95 border-amber-500/50 text-amber-200'
+              : toast.type === 'success'
+              ? 'bg-[#071a10]/95 border-emerald-500/50 text-emerald-200'
+              : 'bg-[#0d162e]/95 border-violet-500/50 text-violet-200'
+          }`}>
+            <div className="mt-0.5 shrink-0">
+              {toast.type === 'warning' ? (
+                <AlertTriangle size={18} className="text-amber-400" />
+              ) : toast.type === 'success' ? (
+                <CheckCircle2 size={18} className="text-emerald-400" />
+              ) : (
+                <Info size={18} className="text-violet-400" />
+              )}
+            </div>
+            <div className="flex-1 min-w-0 pr-1">
+              <div className="text-xs font-bold tracking-wide mb-1 flex items-center justify-between">
+                <span>{toast.title}</span>
+              </div>
+              <div className="text-[11px] leading-relaxed opacity-90 font-normal">
+                {toast.message}
+              </div>
+            </div>
+            <button
+              onClick={() => setToast(null)}
+              className="shrink-0 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors text-xs font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
