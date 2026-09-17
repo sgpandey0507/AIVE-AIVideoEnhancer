@@ -568,6 +568,9 @@ class JobManager:
                     manifest.progress.frames_reverse_alpha = curr
                     self.save_manifest(manifest)
 
+                preset_val = plan.encoder_preset if plan else ("fast" if target_res[0] >= 2560 else "medium")
+                crf_val = plan.crf if plan else 18
+
                 HighBitDepthFramePipeline.process_high_bit_video_stream(
                     input_path=input_path,
                     output_path=temp_video,
@@ -580,6 +583,8 @@ class JobManager:
                     target_resolution=target_res,
                     filter_chain_str=vf_chain,
                     alpha_gain=settings.reverse_alpha_gain or 1.0,
+                    encoder_preset=preset_val,
+                    crf=crf_val,
                     progress_callback=_prog,
                 )
 

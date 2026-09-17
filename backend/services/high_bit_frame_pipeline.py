@@ -211,6 +211,8 @@ class HighBitDepthFramePipeline:
         filter_chain_str: Optional[str] = None,
         restoration_domain: str = "encoded_code_domain",
         alpha_gain: float = 1.0,
+        encoder_preset: Optional[str] = None,
+        crf: Optional[int] = None,
         progress_callback: Optional[Any] = None,
         cancel_event: Optional[Any] = None
     ) -> Path:
@@ -219,6 +221,7 @@ class HighBitDepthFramePipeline:
         INPUT -> FFmpeg rgb48le Pipe -> 16-bit Reverse Alpha -> FFmpeg High-Bit Encode -> OUTPUT.
         ONE FINAL LOSS-FREE ENCODE. NO INTERMEDIATE LOSSY HDR FILES.
         """
+        import tempfile
         from backend.services.video_service import VideoService
         meta = VideoService.probe_video(input_path, "high_bit_stream")
         src_w, src_h = meta.width, meta.height
@@ -264,11 +267,15 @@ class HighBitDepthFramePipeline:
 
         cmd_encode.extend(["-c:v", video_encoder])
 
-        # Codec quality options
+        # Codec quality options & presets
         if video_encoder in ("libx265", "libx264"):
-            cmd_encode.extend(["-crf", "18", "-preset", "medium"])
+            preset = encoder_preset or ("fast" if target_w >= 2560 else "medium")
+            crf_val = str(crf or 18)
+            cmd_encode.extend(["-crf", crf_val, "-preset", preset])
         elif video_encoder == "hevc_videotoolbox":
-            cmd_encode.extend(["-b:v", "15M", "-tag:v", "hvc1"])
+            cmd_encode.extend(["-b:v", "25M", "-tag:v", "hvc1"])
+        elif video_encoder == "h264_videotoolbox":
+            cmd_encode.extend(["-b:v", "20M"])
 
         # Preserve color tags
         if color_info.color_primaries:
@@ -285,55 +292,60 @@ class HighBitDepthFramePipeline:
 
         cmd_encode.extend(["-an", str(output_path)])
 
-        # Launch decode & encode processes
-        proc_decode = subprocess.Popen(cmd_decode, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        proc_encode = subprocess.Popen(cmd_encode, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # Launch decode & encode processes using TemporaryFiles for stderr to eliminate OS pipe buffer deadlocks
+        with tempfile.TemporaryFile() as decode_err_file, tempfile.TemporaryFile() as encode_err_file:
+            proc_decode = subprocess.Popen(cmd_decode, stdout=subprocess.PIPE, stderr=decode_err_file)
+            proc_encode = subprocess.Popen(cmd_encode, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=encode_err_file)
 
-        frame_bytes = src_w * src_h * 3 * 2  # 16-bit RGB = 6 bytes per pixel
-        frame_idx = 0
+            frame_bytes = src_w * src_h * 3 * 2  # 16-bit RGB = 6 bytes per pixel
+            frame_idx = 0
 
-        try:
-            while True:
-                if cancel_event and cancel_event.is_set():
-                    proc_decode.kill()
-                    proc_encode.kill()
-                    raise RuntimeError("Job cancelled by user.")
+            try:
+                while True:
+                    if cancel_event and cancel_event.is_set():
+                        proc_decode.kill()
+                        proc_encode.kill()
+                        raise RuntimeError("Job cancelled by user.")
 
-                raw_data = proc_decode.stdout.read(frame_bytes)
-                if not raw_data or len(raw_data) < frame_bytes:
-                    break  # End of video stream
+                    raw_data = proc_decode.stdout.read(frame_bytes)
+                    if not raw_data or len(raw_data) < frame_bytes:
+                        break  # End of video stream
 
-                # Load frame as 16-bit uint16
-                frame_16 = np.frombuffer(raw_data, dtype=np.uint16).reshape((src_h, src_w, 3))
-                HighBitDepthFramePipeline.assert_high_bit_dtype(frame_16, f"Frame {frame_idx}")
+                    # Load frame as 16-bit uint16
+                    frame_16 = np.frombuffer(raw_data, dtype=np.uint16).reshape((src_h, src_w, 3))
+                    HighBitDepthFramePipeline.assert_high_bit_dtype(frame_16, f"Frame {frame_idx}")
 
-                # Restore ROI
-                restored_16 = HighBitDepthFramePipeline.restore_reverse_alpha_16bit(
-                    frame_16=frame_16,
-                    mask_roi=mask_roi,
-                    alpha_map=alpha_map,
-                    logo_template_norm=logo_template,
-                    color_info=color_info,
-                    restoration_domain=restoration_domain,
-                    alpha_gain=alpha_gain
-                )
+                    # Restore ROI
+                    restored_16 = HighBitDepthFramePipeline.restore_reverse_alpha_16bit(
+                        frame_16=frame_16,
+                        mask_roi=mask_roi,
+                        alpha_map=alpha_map,
+                        logo_template_norm=logo_template,
+                        color_info=color_info,
+                        restoration_domain=restoration_domain,
+                        alpha_gain=alpha_gain
+                    )
 
-                # Write restored 16-bit frame into encode pipe
-                proc_encode.stdin.write(restored_16.tobytes())
-                frame_idx += 1
+                    # Write restored 16-bit frame into encode pipe
+                    proc_encode.stdin.write(restored_16.tobytes())
+                    frame_idx += 1
 
-                if progress_callback and frame_idx % 10 == 0:
-                    progress_callback(frame_idx, total_frames)
+                    if progress_callback and frame_idx % 5 == 0:
+                        progress_callback(frame_idx, total_frames)
 
-        finally:
-            if proc_encode.stdin:
-                proc_encode.stdin.close()
-            proc_decode.wait()
-            proc_encode.wait()
+            finally:
+                if proc_encode.stdin:
+                    try:
+                        proc_encode.stdin.close()
+                    except Exception:
+                        pass
+                proc_decode.wait()
+                proc_encode.wait()
 
-        if proc_encode.returncode != 0:
-            err = proc_encode.stderr.read().decode(errors="ignore")
-            raise RuntimeError(f"FFmpeg high-bit encoder failed (code {proc_encode.returncode}): {err}")
+            if proc_encode.returncode != 0:
+                encode_err_file.seek(0)
+                err = encode_err_file.read().decode(errors="ignore")
+                raise RuntimeError(f"FFmpeg high-bit encoder failed (code {proc_encode.returncode}): {err}")
 
         return output_path
 

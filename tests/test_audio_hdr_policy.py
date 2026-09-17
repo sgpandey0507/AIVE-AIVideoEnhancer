@@ -19,10 +19,21 @@ from backend.models.job_models import (
     VideoMetadata,
 )
 from backend.services.audio_policy import AudioExportPolicy
-from backend.services.hdr_guard import HDRGuard, HDRClassification, ColorPipeline
+from backend.services.color_pipeline import ColorPipeline, HDRClassification
+from backend.services.hdr_guard import HDRGuard
 from backend.services.job_manager import JobManager
 from backend.services.quality_presets import QualityPresetEngine
 from backend.services.video_service import VideoService
+
+
+@pytest.fixture(autouse=True)
+def enable_native_hdr_flag():
+    """Temporarily enables feature flag for native HDR policy testing."""
+    import backend.services.color_pipeline as cp
+    original = cp.NATIVE_HDR_PIPELINE_ENABLED
+    cp.NATIVE_HDR_PIPELINE_ENABLED = True
+    yield
+    cp.NATIVE_HDR_PIPELINE_ENABLED = original
 
 
 # ==============================================================================

@@ -26,6 +26,16 @@ from backend.services.job_manager import JobManager
 from backend.services.video_service import VideoService
 
 
+@pytest.fixture(autouse=True)
+def enable_native_hdr_flag():
+    """Temporarily enables feature flag for native HDR test execution."""
+    import backend.services.color_pipeline as cp
+    original = cp.NATIVE_HDR_PIPELINE_ENABLED
+    cp.NATIVE_HDR_PIPELINE_ENABLED = True
+    yield
+    cp.NATIVE_HDR_PIPELINE_ENABLED = original
+
+
 # ==============================================================================
 # 1. ASSERTION & CONTRACT TESTS
 # ==============================================================================

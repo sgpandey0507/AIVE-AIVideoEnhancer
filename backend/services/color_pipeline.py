@@ -169,14 +169,41 @@ class ColorPipeline:
         if "p12" in pix or "12le" in pix or depth >= 12:
             depth = max(depth, 12)
 
-        # Check side data for Dolby Vision
+        # Check side data for Dolby Vision and HDR metadata
         is_dovi = False
+        max_cll = None
+        max_fall = None
         if side_data_list:
             for sd in side_data_list:
                 s_str = str(sd).lower()
                 if "dovi" in s_str or "dolby vision" in s_str:
                     is_dovi = True
-                    break
+                if isinstance(sd, dict):
+                    if sd.get("max_content_light_level"):
+                        max_cll = sd["max_content_light_level"]
+                    elif sd.get("max_cll"):
+                        max_cll = sd["max_cll"]
+                    if sd.get("max_average_light_level"):
+                        max_fall = sd["max_average_light_level"]
+                    elif sd.get("max_fall"):
+                        max_fall = sd["max_fall"]
+
+        hdr_meta = None
+        if max_cll is not None or max_fall is not None:
+            try:
+                parsed_cll = int(max_cll) if max_cll is not None else None
+            except (ValueError, TypeError):
+                parsed_cll = None
+            try:
+                parsed_fall = int(max_fall) if max_fall is not None else None
+            except (ValueError, TypeError):
+                parsed_fall = None
+
+            hdr_meta = HDRMetadata(
+                has_content_light=True,
+                max_cll=parsed_cll,
+                max_fall=parsed_fall
+            )
 
         if is_dovi:
             return ColorCharacteristics(
@@ -204,6 +231,7 @@ class ColorPipeline:
                 pixel_format=pix or "yuv420p10le",
                 classification=HDRClassification.HDR10_PQ,
                 hdr_type="PQ",
+                hdr_metadata=hdr_meta,
             )
 
         if is_hlg:
@@ -215,6 +243,7 @@ class ColorPipeline:
                 pixel_format=pix or "yuv420p10le",
                 classification=HDRClassification.HDR_HLG,
                 hdr_type="HLG",
+                hdr_metadata=hdr_meta,
             )
 
         if (depth > 8 or is_bt2020_prim or is_bt2020_mat) and not is_bt709_trc:
