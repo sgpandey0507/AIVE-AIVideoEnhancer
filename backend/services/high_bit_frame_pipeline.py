@@ -213,15 +213,20 @@ class HighBitDepthFramePipeline:
         alpha_gain: float = 1.0,
         encoder_preset: Optional[str] = None,
         crf: Optional[int] = None,
+        dynamic_range_mode: str = "preserve",
+        hdr_style: str = "natural",
+        hdr_peak: int = 600,
+        scene_cut_indices: Optional[List[int]] = None,
         progress_callback: Optional[Any] = None,
         cancel_event: Optional[Any] = None
     ) -> Path:
         """
         Executes end-to-end native high-bit depth streaming pipeline.
-        INPUT -> FFmpeg rgb48le Pipe -> 16-bit Reverse Alpha -> FFmpeg High-Bit Encode -> OUTPUT.
+        INPUT -> FFmpeg rgb48le Pipe -> 16-bit Reverse Alpha -> Optional SDR->HDR10 -> FFmpeg High-Bit Encode -> OUTPUT.
         ONE FINAL LOSS-FREE ENCODE. NO INTERMEDIATE LOSSY HDR FILES.
         """
         import tempfile
+        from backend.services.color_pipeline import SDRToHDRToneMapper
         from backend.services.video_service import VideoService
         meta = VideoService.probe_video(input_path, "high_bit_stream")
         src_w, src_h = meta.width, meta.height
@@ -229,6 +234,15 @@ class HighBitDepthFramePipeline:
         fps = meta.fps
 
         target_w, target_h = target_resolution or (src_w, src_h)
+
+        is_convert_hdr10 = (dynamic_range_mode == "convert_hdr10")
+        tone_mapper = SDRToHDRToneMapper() if is_convert_hdr10 else None
+        scene_cuts = set(scene_cut_indices or [])
+
+        # Override output color characteristics if SDR -> HDR10 conversion is active
+        out_primaries = "bt2020" if is_convert_hdr10 else color_info.color_primaries
+        out_transfer = "smpte2084" if is_convert_hdr10 else color_info.color_transfer
+        out_space = "bt2020nc" if is_convert_hdr10 else color_info.color_space
 
         # Build FFmpeg Decode Pipe Command
         cmd_decode = [
@@ -277,18 +291,27 @@ class HighBitDepthFramePipeline:
         elif video_encoder == "h264_videotoolbox":
             cmd_encode.extend(["-b:v", "20M"])
 
-        # Preserve color tags
-        if color_info.color_primaries:
-            cmd_encode.extend(["-color_primaries", color_info.color_primaries])
-        if color_info.color_transfer:
-            cmd_encode.extend(["-color_trc", color_info.color_transfer])
-        if color_info.color_space:
-            cmd_encode.extend(["-colorspace", color_info.color_space])
+        # Preserve / set output color tags
+        if out_primaries:
+            cmd_encode.extend(["-color_primaries", out_primaries])
+        if out_transfer:
+            cmd_encode.extend(["-color_trc", out_transfer])
+        if out_space:
+            cmd_encode.extend(["-colorspace", out_space])
 
         # Apply x265 parameters for static HDR metadata
-        x265_hdr = ColorPipeline.build_x265_hdr_params(color_info)
-        if x265_hdr and video_encoder == "libx265":
-            cmd_encode.extend(x265_hdr)
+        if is_convert_hdr10 and video_encoder == "libx265":
+            x265_opts = [
+                "hdr10=1", "hdr10-opt=1",
+                "colorprim=bt2020", "transfer=smpte2084", "colormatrix=bt2020nc",
+                f"master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L({hdr_peak}0000,1)",
+                f"max-cll={hdr_peak},{int(hdr_peak * 0.4)}"
+            ]
+            cmd_encode.extend(["-x265-params", ":".join(x265_opts)])
+        else:
+            x265_hdr = ColorPipeline.build_x265_hdr_params(color_info)
+            if x265_hdr and video_encoder == "libx265":
+                cmd_encode.extend(x265_hdr)
 
         cmd_encode.extend(["-an", str(output_path)])
 
@@ -315,7 +338,7 @@ class HighBitDepthFramePipeline:
                     frame_16 = np.frombuffer(raw_data, dtype=np.uint16).reshape((src_h, src_w, 3))
                     HighBitDepthFramePipeline.assert_high_bit_dtype(frame_16, f"Frame {frame_idx}")
 
-                    # Restore ROI
+                    # Restore ROI in source domain
                     restored_16 = HighBitDepthFramePipeline.restore_reverse_alpha_16bit(
                         frame_16=frame_16,
                         mask_roi=mask_roi,
@@ -326,8 +349,26 @@ class HighBitDepthFramePipeline:
                         alpha_gain=alpha_gain
                     )
 
+                    # Optional SDR -> HDR10 Inverse Tone Mapping Engine
+                    if is_convert_hdr10 and tone_mapper is not None:
+                        is_cut = (frame_idx in scene_cuts) or (frame_idx == 0)
+                        # Normalize 16-bit restored frame to float32 BT.709 linear
+                        norm_16 = restored_16.astype(np.float32) / 65535.0
+                        linear_709 = ColorPipeline.bt709_eotf(norm_16)
+                        
+                        # Map linear SDR to PQ HDR10 code values
+                        pq_hdr = tone_mapper.map_sdr_to_hdr_frame(
+                            rgb_sdr_linear=linear_709,
+                            style=hdr_style,
+                            target_peak_nits=hdr_peak,
+                            is_scene_cut=is_cut
+                        )
+                        final_frame_16 = (pq_hdr * 65535.0).astype(np.uint16)
+                    else:
+                        final_frame_16 = restored_16
+
                     # Write restored 16-bit frame into encode pipe
-                    proc_encode.stdin.write(restored_16.tobytes())
+                    proc_encode.stdin.write(final_frame_16.tobytes())
                     frame_idx += 1
 
                     if progress_callback and frame_idx % 5 == 0:

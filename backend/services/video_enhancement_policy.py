@@ -118,7 +118,15 @@ class VideoEnhancementPolicy:
         hdr_info = media_analysis.hdr_status if media_analysis else None
         is_hdr_source = (hdr_info and hdr_info.is_hdr) or c_trc in ("smpte2084", "arib-std-b67")
 
-        if is_hdr_source:
+        is_convert_hdr10 = (settings.dynamic_range_mode == "convert_hdr10")
+        if is_convert_hdr10:
+            pixel_fmt = "yuv420p10le"
+            bit_depth = 10
+            c_prim = "bt2020"
+            c_trc = "smpte2084"
+            c_space = "bt2020nc"
+            reasons.append("Converted HDR10 presentation selected (BT.2020 / PQ / 10-bit HEVC Main10)")
+        elif is_hdr_source:
             if c_trc == "arib-std-b67":
                 c_prim = "bt2020"
                 c_trc = "arib-std-b67"

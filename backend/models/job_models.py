@@ -55,6 +55,16 @@ class AudioDetailedExecutionStatus(BaseModel):
     reason: str = ""
     ffmpeg_args: List[str] = Field(default_factory=list)
 
+class HDRConversionMetadata(BaseModel):
+    conversion_style: str = "natural"       # natural, bright, cinema
+    target_peak_nits: int = 600             # 600, 1000
+    sdr_reference_white_nits: float = 100.0
+    output_mastering_peak: int = 1000
+    estimated_max_cll: Optional[int] = None
+    estimated_max_fall: Optional[int] = None
+    generated_metadata: bool = True
+    engine_version: str = "sdr-hdr-v1"
+
 class VideoStreamDetailedInfo(BaseModel):
     index: int = 0
     codec_name: str = "h264"
@@ -272,6 +282,12 @@ class ProcessingSettings(BaseModel):
     export_crf: Optional[int] = None
     preserve_audio: bool = True
     allow_hdr_sdr_processing: bool = False
+    
+    # Dynamic Range & SDR -> HDR10 Conversion Options
+    dynamic_range_mode: str = "preserve"  # preserve, enhanced_sdr, convert_hdr10
+    hdr_style: str = "natural"            # natural, bright, cinema
+    hdr_peak: int = 600                   # 600, 1000
+    
     start_frame: int = 0
     end_frame: Optional[int] = None
 

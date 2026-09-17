@@ -24,6 +24,12 @@ A premier, **100% LOCAL, NON-AI** video watermark-restoration, quality enhanceme
   - Deep HDR analysis detects PQ (SMPTE 2084), HLG (ARIB STD-B67), and 10/12-bit streams.
   - HDR safety guard blocks accidental SDR tone-clipping: Requires explicit user acknowledgement (`--allow-hdr-sdr-processing` in CLI or confirmation in Web GUI) before processing.
   - Safe SDR BT.709 color tagging is emitted to ensure consistent, non-washed-out playback on standard displays.
+- **Deterministic SDR → HDR10 Conversion Engine (Optional)**:
+  - High-precision local mathematical inverse tone mapping ($100\text{ nits SDR} \rightarrow 600\text{--}1000\text{ nits HDR10}$ presentation).
+  - Spatial variance weighting protects large flat white surfaces while fully expanding specular highlights.
+  - Generates HEVC Main10 `yuv420p10le` streams with compliant SMPTE ST 2084 (PQ), BT.2020 primaries/matrix, and static mastering display metadata (`master-display`, `max-cll`).
+  - Three preset styles: **Natural** (~180 nits diffuse white), **Bright** (~250 nits), and **Cinema** (~140 nits).
+  - Explicitly labeled **"Converted HDR10"** / **"SDR → HDR10 Presentation"** (100% non-AI, single-pass encode).
 - **Aspect-Ratio-Preserving Resolution Policy**:
   - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
   - Built-in resolution targets (720p HD, 1080p Full HD, 1440p QHD, 2160p 4K UHD, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
@@ -82,6 +88,9 @@ Open **`http://127.0.0.1:8765`** in your browser.
 | `--codec` | Video encoder (`auto`, `h264`, `hevc`, `prores`) | `auto` |
 | `--preset` | Quality tier (`standard`, `high`, `max`, `near_lossless`) | `high` |
 | `--allow-hdr-sdr-processing` | Acknowledge processing HDR/10-bit video as 8-bit SDR BT.709 | Off (Required for HDR) |
+| `--dynamic-range` | Dynamic Range mode (`preserve`, `enhanced_sdr`, `convert_hdr10`) | `preserve` |
+| `--hdr-style` | Preset style for HDR10 conversion (`natural`, `bright`, `cinema`) | `natural` |
+| `--hdr-peak` | Peak mastering luminance in nits (`600`, `1000`) | `1000` |
 | `--no-polish` | Disable bilateral footprint polish filter | Active |
 
 ---

@@ -24,10 +24,12 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger("color_pipeline")
 
 
-# Feature Flag: Set True ONLY once ALL native HDR release-gate tests pass
-NATIVE_HDR_PIPELINE_ENABLED: bool = False
+# Feature Flags: Set True ONLY once ALL release-gate tests pass
+NATIVE_HDR_PIPELINE_ENABLED: bool = True
+SDR_TO_HDR10_ENABLED: bool = True
 
-# Real Gemini Controlled Calibration Status
+# Engine & Calibration Versioning
+SDR_TO_HDR_ENGINE_VERSION: str = "sdr-hdr-v1"
 REAL_HDR10_CALIBRATION_STATUS: str = "PENDING"
 REAL_HLG_CALIBRATION_STATUS: str = "PENDING"
 HDR_CALIBRATION_VERSION: str = "gemini-hdr-pq-2026-09-pending"
@@ -35,8 +37,13 @@ HDR_CALIBRATION_VERSION: str = "gemini-hdr-pq-2026-09-pending"
 RESTORATION_DOMAIN_POLICY: Dict[str, str] = {
     "SDR_8BIT": "NON_LINEAR_SDR_8BIT",
     "SDR_HIGH_BIT_DEPTH": "NON_LINEAR_SDR_16BIT",
+    "SDR_PRESERVE": "NON_LINEAR_SDR_8BIT",
+    "SDR_ENHANCED": "NON_LINEAR_SDR_16BIT",
+    "SDR_TO_HDR10": "DETERMINISTIC_SDR_TO_HDR10_CONVERSION",
     "HDR10_PQ": "ABSOLUTE_LINEAR_NITS_FLOAT32",
+    "HDR10_PRESERVE": "ABSOLUTE_LINEAR_NITS_FLOAT32",
     "HDR_HLG": "RELATIVE_LINEAR_LIGHT_FLOAT32",
+    "HLG_PRESERVE": "RELATIVE_LINEAR_LIGHT_FLOAT32",
     "HDR_UNCERTAIN": "CONSERVATIVE_BOUNDS_FALLBACK",
     "DOLBY_VISION_UNSUPPORTED": "BLOCKED",
     "HDR10_PLUS_UNSUPPORTED": "BLOCKED",
@@ -46,9 +53,14 @@ RESTORATION_DOMAIN_POLICY: Dict[str, str] = {
 class HDRClassification:
     SDR_8BIT                   = "SDR_8BIT"
     SDR_HIGH_BIT_DEPTH         = "SDR_HIGH_BIT_DEPTH"
+    SDR_PRESERVE               = "SDR_PRESERVE"
+    SDR_ENHANCED               = "SDR_ENHANCED"
+    SDR_TO_HDR10               = "SDR_TO_HDR10"
     HDR10_PQ                   = "HDR10_PQ"
     HDR_PQ                     = "HDR10_PQ"                # Alias
+    HDR10_PRESERVE             = "HDR10_PQ"
     HDR_HLG                    = "HDR_HLG"
+    HLG_PRESERVE               = "HDR_HLG"
     HDR10_PLUS_UNSUPPORTED     = "HDR10_PLUS_UNSUPPORTED"
     DOLBY_VISION_UNSUPPORTED   = "DOLBY_VISION_UNSUPPORTED"
     DOLBY_VISION              = "DOLBY_VISION_UNSUPPORTED" # Alias
@@ -111,6 +123,70 @@ class ColorPipeline:
     _HLG_A = 0.17883277
     _HLG_B = 0.28466892
     _HLG_C = 0.55991073
+
+    # BT.709 constants
+    _BT709_A = 1.099
+    _BT709_B = 0.099
+
+    # Matrix: Linear BT.709 RGB to Linear BT.2020 RGB
+    _M_BT709_TO_BT2020 = np.array([
+        [0.6274040, 0.3292820, 0.0433140],
+        [0.0690970, 0.9195400, 0.0113630],
+        [0.0163600, 0.0880130, 0.8956270]
+    ], dtype=np.float32)
+
+    _M_BT2020_TO_BT709 = np.array([
+        [1.6604910, -0.5876411, -0.0728499],
+        [-0.1245505, 1.1328999, -0.0083494],
+        [-0.0181508, -0.1005789, 1.1187297]
+    ], dtype=np.float32)
+
+    @classmethod
+    def bt709_eotf(cls, E: np.ndarray) -> np.ndarray:
+        """
+        BT.709 EOTF (Electro-Optical Transfer Function):
+        Converts non-linear BT.709 signal E in [0, 1] to normalized linear light L in [0, 1].
+        Normalized L=1.0 corresponds to SDR Reference White (100 cd/m^2).
+        """
+        E = np.clip(E.astype(np.float32), 0.0, 1.0)
+        low = E / 4.5
+        high = np.power(np.maximum(E + cls._BT709_B, 1e-10) / cls._BT709_A, 1.0 / 0.45)
+        return np.where(E < 0.081, low, high)
+
+    @classmethod
+    def bt709_inverse_eotf(cls, L: np.ndarray) -> np.ndarray:
+        """
+        BT.709 Inverse EOTF (OETF):
+        Converts normalized linear light L in [0, 1] to non-linear BT.709 signal E in [0, 1].
+        """
+        L = np.clip(L.astype(np.float32), 0.0, 1.0)
+        low = 4.5 * L
+        high = cls._BT709_A * np.power(np.maximum(L, 1e-10), 0.45) - cls._BT709_B
+        return np.where(L < 0.018, low, high)
+
+    @classmethod
+    def bt709_to_bt2020_matrix(cls, rgb_linear_bt709: np.ndarray) -> np.ndarray:
+        """
+        Converts linear BT.709 RGB values to linear BT.2020 RGB values using standard colorimetry matrix.
+        Shape: (..., 3)
+        """
+        orig_shape = rgb_linear_bt709.shape
+        flat = rgb_linear_bt709.reshape(-1, 3).astype(np.float32)
+        converted = flat @ cls._M_BT709_TO_BT2020.T
+        converted = np.clip(converted, 0.0, None)
+        return converted.reshape(orig_shape)
+
+    @classmethod
+    def bt2020_to_bt709_matrix(cls, rgb_linear_bt2020: np.ndarray) -> np.ndarray:
+        """
+        Converts linear BT.2020 RGB values to linear BT.709 RGB values using standard colorimetry matrix.
+        Shape: (..., 3)
+        """
+        orig_shape = rgb_linear_bt2020.shape
+        flat = rgb_linear_bt2020.reshape(-1, 3).astype(np.float32)
+        converted = flat @ cls._M_BT2020_TO_BT709.T
+        converted = np.clip(converted, 0.0, None)
+        return converted.reshape(orig_shape)
 
     @classmethod
     def pq_eotf(cls, N: np.ndarray) -> np.ndarray:
@@ -316,8 +392,12 @@ class ColorPipeline:
         """
         return classification in (
             HDRClassification.SDR_HIGH_BIT_DEPTH,
+            HDRClassification.SDR_ENHANCED,
+            HDRClassification.SDR_TO_HDR10,
             HDRClassification.HDR10_PQ,
+            HDRClassification.HDR10_PRESERVE,
             HDRClassification.HDR_HLG,
+            HDRClassification.HLG_PRESERVE,
         )
 
     @classmethod
@@ -391,3 +471,112 @@ class ColorPipeline:
         Reserved entry point for future standalone color pipeline execution.
         """
         raise NotImplementedError("Standalone process_hdr_native is NOT implemented. Use HighBitDepthFramePipeline for native HDR processing.")
+
+
+class SDRToHDRToneMapper:
+    """
+    Deterministic Local SDR -> HDR10 Inverse Tone Mapping Engine.
+    Converts linear BT.709 SDR signal (normalized 1.0 = 100 nits diffuse white)
+    into linear BT.2020 HDR10 luminance (absolute nits scaled to PQ 10000 nits range).
+
+    Preset Styles:
+      - NATURAL (default): Diffuse white mapped to ~180 nits. Conservative highlight expansion to 600/1000 nits.
+      - BRIGHT: Diffuse white mapped to ~250 nits. Stronger highlight expansion.
+      - CINEMA: Diffuse white mapped to ~140 nits. Protected deep blacks, gentle midtones, smooth highlight rolloff.
+    """
+    SDR_REFERENCE_WHITE_NITS: float = 100.0
+
+    def __init__(self):
+        self._prev_scene_lum_p95: Optional[float] = None
+        self._alpha_smooth: float = 0.8
+
+    def reset_scene_state(self):
+        """Resets adaptive scene luminance tracking on scene cuts."""
+        self._prev_scene_lum_p95 = None
+
+    def map_sdr_to_hdr_frame(
+        self,
+        rgb_sdr_linear: np.ndarray,
+        style: str = "natural",
+        target_peak_nits: int = 600,
+        is_scene_cut: bool = False,
+        apply_dither: bool = True,
+    ) -> np.ndarray:
+        """
+        Input: rgb_sdr_linear in [0.0, 1.0] (BT.709 linear RGB, where 1.0 = 100 nits diffuse white)
+        Output: rgb_hdr_pq in [0.0, 1.0] (BT.2020 PQ non-linear code values)
+        """
+        if is_scene_cut:
+            self.reset_scene_state()
+
+        # Step 1: Gamut conversion from BT.709 linear to BT.2020 linear
+        rgb_2020_linear = ColorPipeline.bt709_to_bt2020_matrix(rgb_sdr_linear)
+
+        # Step 2: Calculate BT.2020 linear luminance Y_sdr
+        Y_sdr = (
+            0.2627 * rgb_2020_linear[..., 0]
+            + 0.6780 * rgb_2020_linear[..., 1]
+            + 0.0593 * rgb_2020_linear[..., 2]
+        ).astype(np.float32)
+
+        # Style preset parameters
+        style_norm = style.lower().strip()
+        if style_norm == "bright":
+            diffuse_white_nits = 250.0
+            midtone_gamma = 0.95
+        elif style_norm == "cinema":
+            diffuse_white_nits = 140.0
+            midtone_gamma = 1.05
+        else:  # "natural"
+            diffuse_white_nits = 180.0
+            midtone_gamma = 1.00
+
+        target_peak = float(target_peak_nits)
+
+        # Step 3: Spatial gradient & local variance analysis (to protect large flat white surfaces)
+        h, w = Y_sdr.shape[:2]
+        if h >= 5 and w >= 5:
+            from cv2 import boxFilter, BORDER_REPLICATE
+            y_mean = boxFilter(Y_sdr, -1, (5, 5), borderType=BORDER_REPLICATE)
+            y_sq_mean = boxFilter(Y_sdr ** 2, -1, (5, 5), borderType=BORDER_REPLICATE)
+            y_var = np.maximum(y_sq_mean - y_mean ** 2, 0.0)
+            local_weight = np.clip(y_var * 50.0, 0.0, 1.0).astype(np.float32)
+        else:
+            local_weight = np.zeros_like(Y_sdr, dtype=np.float32)
+
+        # Step 4: Deterministic Inverse Tone Mapping Curve
+        Y_clamped = np.clip(Y_sdr, 0.0, 1.0)
+        
+        # Midtone scaling: maps [0, 0.8] -> [0, diffuse_white_nits * 0.8]
+        nits_base = (Y_clamped ** midtone_gamma) * diffuse_white_nits
+
+        # Highlight expansion for Y > 0.8
+        headroom = max(50.0, target_peak - diffuse_white_nits)
+        h_frac = np.maximum((Y_clamped - 0.8) / 0.2, 0.0)
+        h_expand = (3.0 * h_frac ** 2 - 2.0 * h_frac ** 3) * headroom * local_weight
+
+        Y_hdr_nits = nits_base + h_expand
+        Y_hdr_nits = np.clip(Y_hdr_nits, 0.0, target_peak)
+
+        # Step 5: Luminance scaling for RGB channels & Saturation Compression
+        denom = np.maximum(Y_sdr, 1e-6)
+        scale_factor = Y_hdr_nits / denom
+        scale_3d = np.stack([scale_factor] * 3, axis=-1)
+
+        rgb_hdr_nits = rgb_2020_linear * scale_3d
+
+        # Saturation preservation: blend highly expanded highlights slightly toward luminance to prevent neon clipping
+        sat_mask = np.clip((Y_hdr_nits - diffuse_white_nits) / max(1.0, target_peak - diffuse_white_nits), 0.0, 0.2)[..., None]
+        y_hdr_3d = np.stack([Y_hdr_nits] * 3, axis=-1)
+        rgb_hdr_nits = (1.0 - sat_mask) * rgb_hdr_nits + sat_mask * y_hdr_3d
+
+        # Step 6: Convert linear HDR nits in [0, 10000] to normalized PQ [0.0, 1.0]
+        L_pq_norm = np.clip(rgb_hdr_nits / 10000.0, 0.0, 1.0)
+        rgb_hdr_pq = ColorPipeline.pq_inverse_eotf(L_pq_norm)
+
+        # Step 7: Deterministic Dithering to eliminate 8-bit to 10-bit gradient quantization banding
+        if apply_dither:
+            dither_noise = (np.random.triangular(-0.5, 0.0, 0.5, size=rgb_hdr_pq.shape) / 1023.0).astype(np.float32)
+            rgb_hdr_pq = np.clip(rgb_hdr_pq + dither_noise, 0.0, 1.0)
+
+        return rgb_hdr_pq

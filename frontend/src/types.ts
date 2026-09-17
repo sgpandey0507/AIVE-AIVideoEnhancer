@@ -246,6 +246,9 @@ export interface ProcessingSettings {
   sharpen_mode?: 'auto' | 'off' | 'light' | 'medium' | 'strong';
   pixel_format_mode?: 'auto' | '8bit' | '10bit_sdr';
   grain_preservation?: boolean;
+  dynamic_range_mode?: 'preserve' | 'enhanced_sdr' | 'convert_hdr10';
+  hdr_style?: 'natural' | 'bright' | 'cinema';
+  hdr_peak?: number;
 }
 
 export interface JobProgress {

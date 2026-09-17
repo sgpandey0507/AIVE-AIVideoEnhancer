@@ -530,9 +530,10 @@ class JobManager:
                 pixel_format=video_metadata.pixel_format,
             )
 
-            # Route High-Bit Depth (10-bit SDR, HDR10 PQ, HLG) through HighBitDepthFramePipeline
-            if ColorPipeline.is_high_bit_path(color_info.classification):
-                logger.info(f"Routing job {job_id} through HighBitDepthFramePipeline ({color_info.classification})")
+            # Route High-Bit Depth or SDR->HDR10 conversion through HighBitDepthFramePipeline
+            is_convert_hdr10 = (settings.dynamic_range_mode == "convert_hdr10")
+            if is_convert_hdr10 or ColorPipeline.is_high_bit_path(color_info.classification):
+                logger.info(f"Routing job {job_id} through HighBitDepthFramePipeline (classification={color_info.classification}, dynamic_range_mode={settings.dynamic_range_mode})")
                 w, h = video_metadata.width, video_metadata.height
                 fps = video_metadata.fps or 30.0
 
@@ -556,7 +557,7 @@ class JobManager:
                 alpha_map = reverse_alpha_remover.get_alpha_map(mask_roi[2], mask_roi[3], profile=prof)
                 logo_template = np.ones((mask_roi[3], mask_roi[2]), dtype=np.float32)
 
-                encoder = plan.video_encoder if plan else "libx265"
+                encoder = plan.video_encoder if plan else ("hevc_videotoolbox" if is_convert_hdr10 else "libx265")
                 pix_fmt = plan.pixel_format if plan else "yuv420p10le"
                 target_res = (plan.target_width, plan.target_height) if plan else (w, h)
                 vf_chain = plan.full_vf_filter if plan else None
@@ -585,6 +586,9 @@ class JobManager:
                     alpha_gain=settings.reverse_alpha_gain or 1.0,
                     encoder_preset=preset_val,
                     crf=crf_val,
+                    dynamic_range_mode=settings.dynamic_range_mode,
+                    hdr_style=settings.hdr_style,
+                    hdr_peak=settings.hdr_peak,
                     progress_callback=_prog,
                 )
 

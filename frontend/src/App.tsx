@@ -84,6 +84,9 @@ export default function App() {
     sharpen_mode: 'auto',
     pixel_format_mode: 'auto',
     grain_preservation: true,
+    dynamic_range_mode: 'preserve',
+    hdr_style: 'natural',
+    hdr_peak: 600,
   });
 
   // TV Enhancement UI state
@@ -1020,6 +1023,87 @@ export default function App() {
                           />
                           <span><strong className="text-slate-200">Grain Protection</strong> — skip auto-denoise when film texture detected</span>
                         </label>
+
+                        {/* Dynamic Range & SDR -> HDR10 Conversion Controls */}
+                        <div className="border-t border-slate-800 pt-3 mt-2">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-[11px] font-bold text-violet-300 flex items-center gap-1.5">
+                              <span>🌈 Dynamic Range</span>
+                            </label>
+                            {videoMetadata?.hdr_status?.is_hdr && (
+                              <span className="text-[9px] font-semibold text-emerald-400 bg-emerald-950/80 border border-emerald-800 px-1.5 py-0.5 rounded">
+                                Native HDR Source Detected
+                              </span>
+                            )}
+                          </div>
+
+                          {videoMetadata?.hdr_status?.is_hdr ? (
+                            <div className="bg-[#0d121d] p-2 rounded-lg border border-emerald-900/60 text-[11px] text-emerald-300">
+                              <strong>Preserve HDR:</strong> Source is native {videoMetadata.hdr_status.hdr_type || 'HDR'} ({videoMetadata.hdr_status.bit_depth}-bit). Native HDR preservation is active.
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-3 gap-1.5 bg-[#0d121d] p-1 rounded-xl border border-slate-800">
+                                {[
+                                  { id: 'preserve', label: 'Preserve SDR', desc: 'Closest to original source' },
+                                  { id: 'enhanced_sdr', label: 'Enhanced SDR', desc: 'Recommended 10-bit TV output' },
+                                  { id: 'convert_hdr10', label: 'Convert → HDR10', desc: 'HDR10 presentation for HDR TVs' },
+                                ].map((item) => {
+                                  const isActive = (settings.dynamic_range_mode || 'preserve') === item.id;
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => setSettings({ ...settings, dynamic_range_mode: item.id as any })}
+                                      className={`py-1.5 px-1.5 rounded-lg text-center transition-all ${
+                                        isActive
+                                          ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
+                                          : 'text-slate-400 hover:text-white'
+                                      }`}
+                                      title={item.desc}
+                                    >
+                                      <div className="text-[10px] font-bold">{item.label}</div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {settings.dynamic_range_mode === 'convert_hdr10' && (
+                                <div className="bg-[#090d16] p-2.5 rounded-xl border border-violet-900/60 space-y-2">
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                      <label className="text-[10px] font-semibold text-slate-400 block mb-1">Conversion Style</label>
+                                      <select
+                                        value={settings.hdr_style || 'natural'}
+                                        onChange={(e) => setSettings({ ...settings, hdr_style: e.target.value as any })}
+                                        className="w-full bg-[#111827] text-[11px] text-slate-200 rounded-lg p-1.5 border border-slate-700 focus:outline-none focus:border-violet-500"
+                                      >
+                                        <option value="natural">🌿 Natural (Recommended)</option>
+                                        <option value="bright">☀️ Bright (Vivid TV)</option>
+                                        <option value="cinema">🎬 Cinema (Gentle Rolloff)</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="text-[10px] font-semibold text-slate-400 block mb-1">Target Peak Luminance</label>
+                                      <select
+                                        value={settings.hdr_peak || 600}
+                                        onChange={(e) => setSettings({ ...settings, hdr_peak: parseInt(e.target.value, 10) })}
+                                        className="w-full bg-[#111827] text-[11px] text-slate-200 rounded-lg p-1.5 border border-slate-700 focus:outline-none focus:border-violet-500"
+                                      >
+                                        <option value={600}>600 Nits (Standard HDR TV)</option>
+                                        <option value={1000}>1000 Nits (Bright Display)</option>
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <div className="text-[10px] text-amber-300/90 bg-amber-950/40 border border-amber-900/50 p-2 rounded-lg leading-relaxed">
+                                    💡 <strong>Note:</strong> SDR → HDR10 expands luminance and maps SDR colors into an HDR10 presentation. It cannot recover highlight information that was absent from the original SDR source.
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {/* Source Quality Analysis Card (collapsible) */}

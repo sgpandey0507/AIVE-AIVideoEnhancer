@@ -208,6 +208,9 @@ def cmd_remove(args):
         export_codec=args.codec,
         export_quality_preset=args.preset,
         export_crf=args.crf,
+        dynamic_range_mode=getattr(args, "dynamic_range", "preserve").replace("-", "_"),
+        hdr_style=getattr(args, "hdr_style", "natural"),
+        hdr_peak=getattr(args, "hdr_peak", 600),
         preserve_audio=True,
         allow_hdr_sdr_processing=getattr(args, "allow_hdr_sdr_processing", False),
         start_frame=args.start_frame or 0,
@@ -233,6 +236,7 @@ def cmd_remove(args):
 
     print(f"\nConfiguration:")
     print(f" - Enhancement Mode:  {settings.enhancement_mode.upper()} (Target: {settings.playback_target})")
+    print(f" - Dynamic Range:     {settings.dynamic_range_mode.upper()} ({settings.hdr_style.upper()} @ {settings.hdr_peak} nits)" if settings.dynamic_range_mode == "convert_hdr10" else f" - Dynamic Range:     {settings.dynamic_range_mode.upper()}")
     print(f" - Performance Tier:  {settings.performance_mode.upper()}")
     print(f" - Watermark ROI:     [{wx}, {wy}, {ww}×{wh}] (Gain: {gain * 100:.0f}%, Profile: {profile})")
     print(f" - Target Output:     {resolved_plan.target_width}×{resolved_plan.target_height} (Scaler: {args.scaler.upper()})")
@@ -242,6 +246,15 @@ def cmd_remove(args):
     print(f" - Polish Filter:     {'Active' if not args.no_polish else 'Disabled'}")
 
     if getattr(args, "dry_run", False):
+        if settings.dynamic_range_mode == "convert_hdr10":
+            print("\n---------------- SDR → HDR10 CONVERSION (DRY RUN) ----------------")
+            print(f" Conversion Path:     BT.709 SDR -> BT.2020 PQ HDR10 (Converted Presentation)")
+            print(f" Working Precision:   float32 / 16-bit")
+            print(f" Conversion Style:    {settings.hdr_style.upper()}")
+            print(f" Target Peak:         {settings.hdr_peak} nits")
+            print(f" Reference White:     100 nits")
+            print(f" Output Video Spec:   {resolved_plan.target_width}×{resolved_plan.target_height} • HEVC Main10 • yuv420p10le")
+            print(" Note:                 Converted HDR10 expands luminance and maps SDR colors into an HDR10 presentation without recovering absent source highlight details.")
         print("\n[DRY RUN] Plan resolved successfully. Exiting without processing.")
         return
 
@@ -378,6 +391,9 @@ def main():
     p_remove.add_argument("--crf", type=int, default=None, help="Custom CRF value (override)")
     p_remove.add_argument("--no-polish", action="store_true", help="Disable bilateral footprint polish filter")
     p_remove.add_argument("--allow-hdr-sdr-processing", action="store_true", help="Acknowledge and allow processing HDR source as SDR-compatible output")
+    p_remove.add_argument("--dynamic-range", default="preserve", choices=["preserve", "enhanced-sdr", "hdr10"], help="Dynamic range mode (preserve, enhanced-sdr, hdr10)")
+    p_remove.add_argument("--hdr-style", default="natural", choices=["natural", "bright", "cinema"], help="SDR to HDR10 conversion preset style")
+    p_remove.add_argument("--hdr-peak", type=int, default=600, choices=[600, 1000], help="Target peak luminance in nits (600, 1000)")
     p_remove.add_argument("--start-frame", type=int, default=0, help="Start frame index")
     p_remove.add_argument("--end-frame", type=int, default=None, help="End frame index")
 
