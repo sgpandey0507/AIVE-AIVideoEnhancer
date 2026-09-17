@@ -360,7 +360,7 @@ class JobManager:
             ffmpeg_cmd.append(str(temp_video))
 
             logger.info(f"Streaming reverse alpha into: {' '.join(ffmpeg_cmd)}")
-            proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+            proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
             frame_idx = 0
             processed_count = 0
@@ -441,7 +441,7 @@ class JobManager:
                 "-shortest",
                 str(final_output)
             ]
-            await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
             if not final_output.exists() or final_output.stat().st_size < 100:
                 shutil.copy(str(temp_video), str(final_output))

@@ -39,6 +39,7 @@ export default function App() {
   // Gemini Auto-Detect State
   const [isDetectingGemini, setIsDetectingGemini] = useState<boolean>(false);
   const [geminiDetectInfo, setGeminiDetectInfo] = useState<GeminiDetectResponse | null>(null);
+  const [isStartingJob, setIsStartingJob] = useState<boolean>(false);
 
   // Mask Geometry State
   const [maskGeometry, setMaskGeometry] = useState<MaskGeometry>({
@@ -433,6 +434,7 @@ export default function App() {
   const handleStartFullProcess = async () => {
     if (!videoMetadata) return;
     setErrorMessage(null);
+    setIsStartingJob(true);
 
     try {
       const res = await fetch('/api/job/start', {
@@ -454,6 +456,8 @@ export default function App() {
       setActiveJob(manifest);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to start full process');
+    } finally {
+      setIsStartingJob(false);
     }
   };
 
@@ -497,7 +501,7 @@ export default function App() {
     }
   };
 
-  const isJobProcessing = activeJob !== null && !['completed', 'failed', 'cancelled'].includes(activeJob.status);
+  const isJobProcessing = isStartingJob || (activeJob !== null && !['completed', 'failed', 'cancelled'].includes(activeJob.status));
   const isJobCompleted = activeJob !== null && activeJob.status === 'completed';
 
   return (
@@ -698,18 +702,26 @@ export default function App() {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex items-center gap-3 w-full max-w-md pt-2">
+                <div className="flex items-center gap-2.5 w-full max-w-lg pt-2">
                   <button
                     onClick={handleDownload}
-                    className="flex-1 py-3 px-5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
+                    className="flex-1 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
                   >
                     <Download size={17} />
                     <span>Download Clean Video</span>
                   </button>
 
-                  <label className="py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5 cursor-pointer transition-all">
+                  <button
+                    onClick={() => setActiveJob(null)}
+                    className="py-3 px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+                  >
+                    <Sliders size={14} />
+                    <span>Adjust & Re-render</span>
+                  </button>
+
+                  <label className="py-3 px-3.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5 cursor-pointer transition-all shrink-0">
                     <RefreshCw size={14} />
-                    <span>Another Video</span>
+                    <span>New Video</span>
                     <input
                       type="file"
                       accept="video/mp4,video/quicktime,video/webm,video/x-matroska"
@@ -968,9 +980,15 @@ export default function App() {
                     disabled={isJobProcessing || !maskGeometry.rect}
                     className="w-full py-3.5 px-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2.5 shadow-xl shadow-blue-600/30 hover:shadow-blue-600/50 transition-all cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
                   >
-                    <Sparkles size={17} />
-                    <span>Remove Watermark from Full Video</span>
-                    <ArrowRight size={17} />
+                    {isStartingJob ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Sparkles size={18} />
+                    )}
+                    <span>
+                      {isStartingJob ? 'Starting Process...' : 'Remove Watermark from Full Video'}
+                    </span>
+                    {!isStartingJob && <ArrowRight size={18} />}
                   </button>
 
                   <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
