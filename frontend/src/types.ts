@@ -239,6 +239,7 @@ export interface WebGPUCapabilityResult {
   recommended_engine: ProcessingEngine;
   device_name?: string;
   vendor_name?: string;
+  reason?: string;
 }
 
 export interface BrowserEngineProgress {

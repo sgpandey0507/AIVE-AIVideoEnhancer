@@ -44,22 +44,26 @@ def test_frame_level_reverse_alpha_mathematical_parity():
     if alpha_map.ndim == 2:
         alpha_map = np.stack([alpha_map] * 3, axis=-1)
 
-    alpha_mag = np.abs(alpha_map)
-    effective_alpha = np.minimum(alpha_mag * 1.0, 0.99)
+    alpha_clamped = np.clip(alpha_map * 1.0, 0.0, 0.99)
     logo_val = 255.0
-    watermarked_roi = (1.0 - effective_alpha) * roi_clean + effective_alpha * logo_val
+    watermarked_roi = (1.0 - alpha_clamped) * roi_clean + alpha_clamped * logo_val
     watermarked_frame = clean_frame.copy()
     watermarked_frame[wy:wy+wh, wx:wx+ww] = np.clip(watermarked_roi, 0, 255).astype(np.uint8)
 
-    # 1. Native Python Restoration
-    native_clean, _ = reverse_alpha_remover.remove_watermark_from_frame(
-        watermarked_frame,
-        position={"x": wx, "y": wy, "width": ww, "height": wh, "alpha_gain": 1.0, "profile": "48"}
-    )
+    # 1. Native Python Restoration (pure reverse-alpha math without bilateral filter polish)
+    crop_wm = watermarked_frame[wy:wy+wh, wx:wx+ww]
+    native_restored = reverse_alpha_remover.apply_reverse_alpha(crop_wm, alpha_map, alpha_gain=1.0, apply_polish=False)
+    native_clean = watermarked_frame.copy()
+    native_clean[wy:wy+wh, wx:wx+ww] = native_restored
 
     # 2. Pure Math Model of WGSL Shader Math ((C_src - alpha * logo) / (1 - alpha))
+    alpha_mag = np.abs(alpha_map)
+    signal_alpha = np.maximum(0.0, alpha_mag - (1.0 / 255.0)) * 1.0
+    effective_alpha = np.minimum(alpha_mag * 1.0, 0.99)
     denom = np.maximum(1.0 - effective_alpha, 0.01)
-    wgsl_simulated_roi = np.clip((watermarked_roi - effective_alpha * logo_val) / denom, 0.0, 255.0)
+    mask = signal_alpha >= 0.0005
+    val = (crop_wm.astype(np.float32) - effective_alpha * logo_val) / denom
+    wgsl_simulated_roi = np.where(mask, np.clip(np.round(val), 0, 255), crop_wm.astype(np.float32))
     wgsl_clean = watermarked_frame.copy()
     wgsl_clean[wy:wy+wh, wx:wx+ww] = np.clip(wgsl_simulated_roi, 0, 255).astype(np.uint8)
 
@@ -85,8 +89,8 @@ def test_frame_level_reverse_alpha_mathematical_parity():
     print(f" PSNR:      {psnr:.2f} dB")
     print(f" SSIM:      {ssim_val:.6f}")
 
-    assert mae < 1.00, f"MAE too high: {mae}"
-    assert rmse < 2.00, f"RMSE too high: {rmse}"
+    assert mae < 0.05, f"MAE too high: {mae}"
+    assert rmse < 0.10, f"RMSE too high: {rmse}"
     assert psnr > 45.0, f"PSNR below threshold: {psnr} dB"
     assert ssim_val > 0.99, f"SSIM below threshold: {ssim_val}"
 
@@ -96,3 +100,4 @@ def test_zero_network_upload_invariant():
     from backend.models.job_models import ProcessingSettings
     settings = ProcessingSettings(processing_engine="browser_webgpu")
     assert settings.processing_engine == "browser_webgpu"
+

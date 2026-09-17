@@ -348,8 +348,11 @@ class ReverseAlphaRemover:
         mask = signal_alpha >= ALPHA_THRESHOLD
 
         for c in range(3):
-            val = (crop[:, :, c].astype(np.float32) - effective_alpha * logo_value) / denom
-            result[:, :, c] = np.where(mask, np.clip(np.round(val), 0, 255), crop[:, :, c])
+            eff_c = effective_alpha[:, :, c] if effective_alpha.ndim == 3 else effective_alpha
+            denom_c = denom[:, :, c] if denom.ndim == 3 else denom
+            mask_c = mask[:, :, c] if mask.ndim == 3 else mask
+            val = (crop[:, :, c].astype(np.float32) - eff_c * logo_value) / denom_c
+            result[:, :, c] = np.where(mask_c, np.clip(np.round(val), 0, 255), crop[:, :, c])
 
         res_uint8 = result.astype(np.uint8)
 

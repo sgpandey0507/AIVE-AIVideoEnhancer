@@ -28,10 +28,11 @@ export function resolveProcessingEngine(
         reason: 'Browser Client Engine active with local WebGPU hardware acceleration.',
       };
     } else {
+      // BLOCKER 14: NO SILENT FALLBACK TO SERVER
       return {
-        engine: 'server',
-        is_fallback: true,
-        reason: 'Browser WebGPU is unsupported on this browser/GPU. Automatically routed to Server Native Engine.',
+        engine: 'browser_webgpu',
+        is_fallback: false,
+        reason: capabilities?.reason || 'Browser WebGPU or WebCodecs is unsupported in this browser environment.',
       };
     }
   }

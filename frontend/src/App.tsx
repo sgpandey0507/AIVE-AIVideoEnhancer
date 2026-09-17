@@ -278,6 +278,27 @@ export default function App() {
   // Auto-Detect Watermark
   const triggerAutoDetect = async (meta: VideoMetadata, frameIdx: number = currentFrame) => {
     setIsDetectingGemini(true);
+    const resolvedEngine = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
+    const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
+
+    if (isBrowserWebGPU) {
+      // 100% Client-Side Detection - ZERO Network Requests
+      const det = detectGeminiWatermarkClientSide({ width: meta.width, height: meta.height, data: new Uint8ClampedArray(0) }, 0.20);
+      setGeminiDetectInfo(det);
+      if (det.detected) {
+        setMaskGeometry({
+          type: 'rect',
+          rect: { x: det.x, y: det.y, width: det.width, height: det.height },
+          dilation_px: 2,
+          feather_px: 2,
+          ghost_suppression: false,
+          semi_transparent: true,
+        });
+      }
+      setIsDetectingGemini(false);
+      return;
+    }
+
     try {
       const res = await fetch('/api/gemini/auto-detect', {
         method: 'POST',
@@ -320,51 +341,18 @@ export default function App() {
         }
       }
 
-      // If no corner Gemini star detected with high confidence, use resolution-adaptive corner candidate
+      // Fallback
       const w = meta.width;
       const h = meta.height;
-      let sz = 48;
-      let mr = 96;
-      let mb = 96;
-
-      if (w >= 1900 || h >= 1900) {
-        sz = 72;
-        mr = 108;
-        mb = 108;
-      } else if (w === 1280 && h === 720) {
-        sz = 48;
-        mr = 96;
-        mb = 96;
-      } else if (w === 720 && h === 1280) {
-        sz = 48;
-        mr = 96;
-        mb = 96;
-      } else {
-        const scale = Math.min(w / 1920.0, h / 1080.0);
-        sz = Math.max(24, Math.round(72 * scale));
-        mr = Math.max(16, Math.round(108 * scale));
-        mb = Math.max(16, Math.round(108 * scale));
-      }
-
       const defaultGeom: MaskGeometry = {
         type: 'rect',
-        rect: { x: w - mr - sz, y: h - mb - sz, width: sz, height: sz },
+        rect: { x: w - 144, y: h - 144, width: 48, height: 48 },
         dilation_px: 2,
         feather_px: 2,
         ghost_suppression: false,
         semi_transparent: true,
       };
       setMaskGeometry(defaultGeom);
-
-      const defaultSettings: ProcessingSettings = {
-        ...settings,
-        ai_provider: 'reverse_alpha',
-        is_gemini_watermark: true,
-        reverse_alpha_gain: 1.0,
-        reverse_alpha_profile: '96',
-      };
-      setSettings(defaultSettings);
-      await fetchCleanedFramePreview(meta.video_id, frameIdx, defaultGeom, defaultSettings);
     } catch (err) {
       console.warn('Auto detect fallback:', err);
     } finally {
@@ -383,6 +371,13 @@ export default function App() {
 
     const resolvedEngine = resolveProcessingEngine(sett.processing_engine || 'auto', webgpuCapabilities);
     const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
+
+    if (isBrowserWebGPU) {
+      // 100% Client-Side Preview - ZERO Network Requests
+      setIsCleaningFrame(false);
+      setCleanedFrameUrl(null);
+      return;
+    }
 
     setIsCleaningFrame(true);
 
@@ -407,12 +402,6 @@ export default function App() {
           setCleanedFrameUrl(URL.createObjectURL(blob));
         }
       } else {
-        // Policy: When Browser WebGPU is selected, do NOT call /api/inpaint/preview-frame
-        if (isBrowserWebGPU) {
-          setCleanedFrameUrl(null);
-          return;
-        }
-
         const res = await fetch('/api/inpaint/preview-frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

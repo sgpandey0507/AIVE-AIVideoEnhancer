@@ -1,9 +1,10 @@
 /**
  * MIDYIM GEMINI WATERMARK REMOVER - Pure Client-Side Gemini Watermark Auto-Detector
- * 100% Local Browser TS port of backend Gemini spatial gradient detector.
+ * 100% Local Browser TS port of backend ReverseAlphaRemover spatial candidate scanning,
+ * Normalized Cross Correlation (NCC), and Sobel gradient matching.
  */
 
-import { CANONICAL_WATERMARK_PROFILES } from './canonical_watermark_profiles';
+import { CANONICAL_WATERMARK_PROFILES, WatermarkProfileData } from './canonical_watermark_profiles';
 
 export interface GeminiDetectionResult {
   detected: boolean;
@@ -14,83 +15,266 @@ export interface GeminiDetectionResult {
   height: number;
   confidence: number;
   alpha_gain: number;
+  margin_right?: number;
+  margin_bottom?: number;
+}
+
+export interface CandidateGeometry {
+  id: string;
+  profile: string;
+  width: number;
+  height: number;
+  mr: number;
+  mb: number;
+  x: number;
+  y: number;
+}
+
+export function resolveVideoCandidates(width: number, height: number): CandidateGeometry[] {
+  const cands: any[] = [];
+  const scale = Math.min(width / 1920.0, height / 1080.0);
+
+  const refCandidates = [
+    { id: 'veo-1080p-standard-96', size: Math.round(72 * scale), mr: Math.round(108 * scale), mb: Math.round(108 * scale), profile: '96' },
+    { id: 'veo-1080p-standard-v2', size: Math.round(72 * scale), mr: Math.round(108 * scale), mb: Math.round(108 * scale), profile: '96-20260520' },
+    { id: 'veo-1080p-inset-96', size: Math.round(72 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '96' },
+    { id: 'veo-1080p-inset-v2', size: Math.round(72 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '96-20260520' },
+    { id: 'veo-1080p-large-96', size: Math.round(96 * scale), mr: Math.round(96 * scale), mb: Math.round(96 * scale), profile: '96' },
+    { id: 'veo-1080p-large-inset-96', size: Math.round(96 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '96' },
+    { id: 'veo-1080p-compact-48', size: Math.round(48 * scale), mr: Math.round(72 * scale), mb: Math.round(72 * scale), profile: '48' },
+  ];
+
+  if (width === 1280 && height === 720) {
+    cands.push(
+      { id: 'veo-720p-3-inset-48', size: 48, mr: 96, mb: 96, profile: '48' },
+      { id: 'veo-720p-1-standard-48', size: 48, mr: 72, mb: 72, profile: '48' },
+      { id: 'veo-720p-2-compact-48', size: 44, mr: 29, mb: 40, profile: '48' },
+      { id: 'veo-720p-3-inset-96', size: 48, mr: 96, mb: 96, profile: '96' },
+      { id: 'veo-720p-1-standard-96', size: 48, mr: 72, mb: 72, profile: '96' },
+      { id: 'veo-720p-large-72', size: 72, mr: 72, mb: 72, profile: '96' }
+    );
+  } else if (width === 720 && height === 1280) {
+    cands.push(
+      { id: 'veo-720x1280-portrait-relocated-48', size: 48, mr: 96, mb: 96, profile: '48' },
+      { id: 'veo-720x1280-portrait-48', size: 48, mr: 72, mb: 72, profile: '48' },
+      { id: 'veo-720x1280-portrait-relocated-96', size: 48, mr: 96, mb: 96, profile: '96' },
+      { id: 'veo-720x1280-animated-compact-24', size: 24, mr: 48, mb: 48, profile: '36' },
+      { id: 'veo-720x1280-vertical-inset', size: 35, mr: 102, mb: 96, profile: '36' },
+      { id: 'veo-720x1280-compact-44', size: 44, mr: 29, mb: 40, profile: '48' }
+    );
+  } else if (width === 1080 && height === 1920) {
+    cands.push(
+      { id: 'veo-1080x1920-portrait-72-96', size: 72, mr: 108, mb: 108, profile: '96' },
+      { id: 'veo-1080x1920-portrait-72-v2', size: 72, mr: 108, mb: 108, profile: '96-20260520' },
+      { id: 'veo-1080x1920-portrait-relocated-72-96', size: 72, mr: 144, mb: 144, profile: '96' },
+      { id: 'veo-1080x1920-portrait-relocated-72-v2', size: 72, mr: 144, mb: 144, profile: '96-20260520' },
+      { id: 'veo-1080x1920-portrait-96', size: 96, mr: 96, mb: 96, profile: '96' },
+      { id: 'veo-1080x1920-portrait-96-inset', size: 96, mr: 144, mb: 144, profile: '96' }
+    );
+  } else {
+    cands.push(...refCandidates);
+  }
+
+  // Add Veo text candidates
+  cands.push(
+    { id: 'veo-text-23x10', width: 23, height: 10, mr: 15, mb: 16, profile: 'veo_text_23x10' },
+    { id: 'veo-text-68x30', width: 68, height: 30, mr: 44, mb: 48, profile: 'veo_text_68x30' },
+    { id: 'veo-text-99x43', width: 99, height: 43, mr: 64, mb: 68, profile: 'veo_text_99x43' }
+  );
+
+  const res: CandidateGeometry[] = [];
+  for (const c of cands) {
+    const w = c.width || c.size || 48;
+    const h = c.height || c.size || 48;
+    const x = Math.max(0, width - c.mr - w);
+    const y = Math.max(0, height - c.mb - h);
+    res.push({
+      id: c.id,
+      profile: c.profile,
+      width: w,
+      height: h,
+      mr: c.mr,
+      mb: c.mb,
+      x,
+      y
+    });
+  }
+
+  return res;
+}
+
+function getGrayscaleArray(imageData: ImageData | { width: number; height: number; data: Uint8ClampedArray | Uint8Array }): Float32Array {
+  const w = imageData.width;
+  const h = imageData.height;
+  const gray = new Float32Array(w * h);
+  const data = imageData.data;
+
+  for (let i = 0; i < w * h; i++) {
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
+    gray[i] = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+  }
+
+  return gray;
+}
+
+function getProfileAlphaMap(profileKey: string, targetW: number, targetH: number): Float32Array {
+  const prof = CANONICAL_WATERMARK_PROFILES[profileKey] || CANONICAL_WATERMARK_PROFILES['96'];
+  const srcW = prof.width;
+  const srcH = prof.height;
+  const srcAlpha = prof.alpha;
+
+  const out = new Float32Array(targetW * targetH);
+  if (srcW === targetW && srcH === targetH) {
+    for (let i = 0; i < targetW * targetH; i++) out[i] = srcAlpha[i];
+    return out;
+  }
+
+  // Nearest/Bilinear resample
+  for (let y = 0; y < targetH; y++) {
+    const sy = Math.min(srcH - 1, Math.floor((y + 0.5) * (srcH / targetH)));
+    for (let x = 0; x < targetW; x++) {
+      const sx = Math.min(srcW - 1, Math.floor((x + 0.5) * (srcW / targetW)));
+      out[y * targetW + x] = srcAlpha[sy * srcW + sx];
+    }
+  }
+  return out;
 }
 
 export function detectGeminiWatermarkClientSide(
-  imageData: ImageData | { width: number; height: number; data: Uint8ClampedArray | Uint8Array }
+  imageData: ImageData | { width: number; height: number; data: Uint8ClampedArray | Uint8Array },
+  minConfidence: number = 0.20
 ): GeminiDetectionResult {
   const w = imageData.width;
   const h = imageData.height;
 
-  // Determine adaptive search parameters based on video dimensions
-  let targetSz = 48;
-  let mr = 96;
-  let mb = 96;
-
-  if (w >= 1900 || h >= 1900) {
-    targetSz = 72;
-    mr = 108;
-    mb = 108;
-  } else if (w === 1280 && h === 720) {
-    targetSz = 48;
-    mr = 96;
-    mb = 96;
-  } else {
-    const scale = Math.min(w / 1920.0, h / 1080.0);
-    targetSz = Math.max(24, Math.round(72 * scale));
-    mr = Math.max(16, Math.round(108 * scale));
-    mb = Math.max(16, Math.round(108 * scale));
+  if (!imageData.data || imageData.data.length < w * h * 4) {
+    // Zero image data provided - return un-detected state
+    return {
+      detected: false,
+      profile: '48',
+      x: Math.max(0, w - 144),
+      y: Math.max(0, h - 144),
+      width: 48,
+      height: 48,
+      confidence: 0.0,
+      alpha_gain: 1.0,
+    };
   }
 
-  const defaultX = Math.max(0, w - mr - targetSz);
-  const defaultY = Math.max(0, h - mb - targetSz);
+  const gray = getGrayscaleArray(imageData);
+  const candidates = resolveVideoCandidates(w, h);
 
-  // Default fallback detection
-  const result: GeminiDetectionResult = {
-    detected: true,
-    profile: targetSz >= 64 ? '96' : targetSz <= 40 ? '36' : '48',
-    x: defaultX,
-    y: defaultY,
-    width: targetSz,
-    height: targetSz,
-    confidence: 0.85,
-    alpha_gain: 1.0,
-  };
+  let bestScore = -1.0;
+  let bestCand: CandidateGeometry | null = null;
 
-  // Extract candidate ROI luma gradient if pixel data is provided
-  if (imageData.data && imageData.data.length >= w * h * 4) {
-    const roiW = targetSz;
-    const roiH = targetSz;
-    const roiX = defaultX;
-    const roiY = defaultY;
+  for (const c of candidates) {
+    if (c.x + c.width > w || c.y + c.height > h) continue;
 
-    let sumGrad = 0;
-    let count = 0;
+    const alphaMap = getProfileAlphaMap(c.profile, c.width, c.height);
 
-    for (let y = 0; y < roiH; y++) {
-      for (let x = 0; x < roiW; x++) {
-        const px = roiX + x;
-        const py = roiY + y;
-        const idx = (py * w + px) * 4;
-        const r = imageData.data[idx];
-        const g = imageData.data[idx + 1];
-        const b = imageData.data[idx + 2];
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    // Active pixel check
+    let activeCount = 0;
+    for (let i = 0; i < alphaMap.length; i++) {
+      if (alphaMap[i] > 0.02) activeCount++;
+    }
+    if (activeCount < 4) continue;
 
-        if (x > 0) {
-          const prevIdx = (py * w + (px - 1)) * 4;
-          const prevLuma = 0.299 * imageData.data[prevIdx] + 0.587 * imageData.data[prevIdx + 1] + 0.114 * imageData.data[prevIdx + 2];
-          sumGrad += Math.abs(luma - prevLuma);
-          count++;
+    // Compute Crop & Alpha Mean
+    let cSum = 0;
+    let aSum = 0;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const idx = y * c.width + x;
+        if (alphaMap[idx] > 0.02) {
+          const gVal = gray[(c.y + y) * w + (c.x + x)];
+          cSum += gVal;
+          aSum += alphaMap[idx];
+        }
+      }
+    }
+    const cMean = cSum / activeCount;
+    const aMean = aSum / activeCount;
+
+    // Compute Normalized Cross Correlation (NCC)
+    let num = 0;
+    let cDenom = 0;
+    let aDenom = 0;
+
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const idx = y * c.width + x;
+        if (alphaMap[idx] > 0.02) {
+          const gVal = gray[(c.y + y) * w + (c.x + x)];
+          const cDev = gVal - cMean;
+          const aDev = alphaMap[idx] - aMean;
+          num += cDev * aDev;
+          cDenom += cDev * cDev;
+          aDenom += aDev * aDev;
         }
       }
     }
 
-    const avgGrad = count > 0 ? sumGrad / count : 0;
-    if (avgGrad > 1.5) {
-      result.confidence = Math.min(0.98, 0.70 + avgGrad * 0.05);
+    const ncc = num / (Math.sqrt(cDenom * aDenom) + 1e-7);
+
+    // Simple Sobel gradient correlation check
+    let gNum = 0;
+    let gcDenom = 0;
+    let gaDenom = 0;
+
+    for (let y = 1; y < c.height - 1; y++) {
+      for (let x = 1; x < c.width - 1; x++) {
+        const px = c.x + x;
+        const py = c.y + y;
+        const cGx = gray[py * w + (px + 1)] - gray[py * w + (px - 1)];
+        const cGy = gray[(py + 1) * w + px] - gray[(py - 1) * w + px];
+        const cGrad = Math.sqrt(cGx * cGx + cGy * cGy);
+
+        const aIdx = y * c.width + x;
+        const aGx = alphaMap[aIdx + 1] - alphaMap[aIdx - 1];
+        const aGy = alphaMap[aIdx + c.width] - alphaMap[aIdx - c.width];
+        const aGrad = Math.sqrt(aGx * aGx + aGy * aGy);
+
+        gNum += cGrad * aGrad;
+        gcDenom += cGrad * cGrad;
+        gaDenom += aGrad * aGrad;
+      }
+    }
+
+    const gCorr = gNum / (Math.sqrt(gcDenom * gaDenom) + 1e-7);
+    const score = Math.max(ncc, ncc * 0.4 + gCorr * 0.6);
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestCand = c;
     }
   }
 
-  return result;
+  if (bestCand && bestScore >= minConfidence) {
+    return {
+      detected: true,
+      profile: bestCand.profile,
+      x: bestCand.x,
+      y: bestCand.y,
+      width: bestCand.width,
+      height: bestCand.height,
+      confidence: Math.round(bestScore * 10000) / 10000,
+      margin_right: bestCand.mr,
+      margin_bottom: bestCand.mb,
+      alpha_gain: 1.0,
+    };
+  }
+
+  // Not detected threshold met
+  return {
+    detected: false,
+    profile: '48',
+    x: Math.max(0, w - 144),
+    y: Math.max(0, h - 144),
+    width: 48,
+    height: 48,
+    confidence: Math.max(0.0, Math.round(bestScore * 10000) / 10000),
+    alpha_gain: 1.0,
+  };
 }

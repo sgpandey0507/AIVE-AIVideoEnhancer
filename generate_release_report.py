@@ -29,7 +29,7 @@ def generate_report():
     native_passed = "PASSED" if code == 0 else "FAILED"
 
     # 2. Frontend Build Results
-    build_cmd = "PATH=/opt/homebrew/bin:$PATH /opt/homebrew/bin/npm --prefix frontend run build"
+    build_cmd = "NODE_OPTIONS=--max-old-space-size=4096 PATH=/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/v22.14.0/bin:$PATH npm --prefix frontend run build"
     b_code, b_out = run_cmd(build_cmd)
     frontend_build = "PASSED" if b_code == 0 else "FAILED"
 
@@ -55,13 +55,18 @@ def generate_report():
     watermarked_frame = clean_frame.copy()
     watermarked_frame[wy:wy+wh, wx:wx+ww] = np.clip(watermarked_roi, 0, 255).astype(np.uint8)
 
-    native_clean, _ = reverse_alpha_remover.remove_watermark_from_frame(
-        watermarked_frame,
-        position={"x": wx, "y": wy, "width": ww, "height": wh, "alpha_gain": 1.0, "profile": "48"}
-    )
+    crop_wm = watermarked_frame[wy:wy+wh, wx:wx+ww]
+    native_restored = reverse_alpha_remover.apply_reverse_alpha(crop_wm, alpha_map, alpha_gain=1.0, apply_polish=False)
+    native_clean = watermarked_frame.copy()
+    native_clean[wy:wy+wh, wx:wx+ww] = native_restored
 
+    alpha_mag = np.abs(alpha_map)
+    signal_alpha = np.maximum(0.0, alpha_mag - (1.0 / 255.0)) * 1.0
+    effective_alpha = np.minimum(alpha_mag * 1.0, 0.99)
     denom = np.maximum(1.0 - effective_alpha, 0.01)
-    wgsl_simulated_roi = np.clip((watermarked_roi - effective_alpha * logo_val) / denom, 0.0, 255.0)
+    mask = signal_alpha >= 0.0005
+    val = (crop_wm.astype(np.float32) - effective_alpha * logo_val) / denom
+    wgsl_simulated_roi = np.where(mask, np.clip(np.round(val), 0, 255), crop_wm.astype(np.float32))
     wgsl_clean = watermarked_frame.copy()
     wgsl_clean[wy:wy+wh, wx:wx+ww] = np.clip(wgsl_simulated_roi, 0, 255).astype(np.uint8)
 

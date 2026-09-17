@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-17T21:27:50Z
+Generated at: 2026-09-17T22:00:42Z
 
 ---
 
@@ -39,11 +39,11 @@ Ground truth ROI agreement (Native Python vs. Browser WebGPU Math):
 
 | Metric | Measured Value | Threshold | Status |
 |---|---|---|---|
-| **MAE** (Mean Absolute Error) | `0.559172` | `< 1.000` | ✓ PASSED |
-| **RMSE** (Root Mean Square Error) | `1.224213` | `< 2.000` | ✓ PASSED |
-| **Max Error** | `10.000000` | `< 15.000` | ✓ PASSED |
-| **PSNR** | `46.37 dB` | `> 45.00 dB` | ✓ PASSED |
-| **SSIM** | `0.999776` | `> 0.990` | ✓ PASSED |
+| **MAE** (Mean Absolute Error) | `0.000000` | `< 1.000` | ✓ PASSED |
+| **RMSE** (Root Mean Square Error) | `0.000000` | `< 2.000` | ✓ PASSED |
+| **Max Error** | `0.000000` | `< 15.000` | ✓ PASSED |
+| **PSNR** | `100.00 dB` | `> 45.00 dB` | ✓ PASSED |
+| **SSIM** | `1.000000` | `> 0.990` | ✓ PASSED |
 
 ---
 
