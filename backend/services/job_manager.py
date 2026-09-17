@@ -1,0 +1,694 @@
+import asyncio
+import json
+import logging
+import time
+import uuid
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, Optional, List
+import cv2
+import numpy as np
+
+from backend.config import TEMP_DIR, OUTPUT_DIR, GEMINI_API_KEY, HAS_VIDEOTOOLBOX, FFMPEG_PATH
+from backend.models.job_models import (
+    JobManifest, JobProgress, ProcessingSettings, MaskGeometry,
+    VideoMetadata, EstimationResponse, PreviewRequest
+)
+from backend.services.reverse_alpha_remover import reverse_alpha_remover
+from backend.services.video_service import VideoService
+from backend.services.frame_extractor import FrameExtractor
+from backend.services.mask_service import MaskService
+from backend.services.scene_detector import SceneDetector
+from backend.services.tracking_service import TrackingService
+from backend.services.template_detector import TemplateDetector
+from backend.services.inpainting_service import InpaintingPipeline
+from backend.services.export_service import ExportService
+
+logger = logging.getLogger("job_manager")
+
+class JobManager:
+    def __init__(self):
+        self.jobs: Dict[str, JobManifest] = {}
+        self.active_tasks: Dict[str, asyncio.Task] = {}
+        self.cancel_events: Dict[str, asyncio.Event] = {}
+        self.pause_events: Dict[str, asyncio.Event] = {}
+
+    def get_job_dir(self, job_id: str) -> Path:
+        p = TEMP_DIR / "jobs" / job_id
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def get_manifest_path(self, job_id: str) -> Path:
+        return self.get_job_dir(job_id) / "job.json"
+
+    def save_manifest(self, manifest: JobManifest):
+        self.jobs[manifest.job_id] = manifest
+        manifest.updated_at = datetime.now().isoformat()
+        path = self.get_manifest_path(manifest.job_id)
+        with open(path, "w") as f:
+            f.write(manifest.model_dump_json(indent=2))
+
+    def load_manifest(self, job_id: str) -> Optional[JobManifest]:
+        if job_id in self.jobs:
+            return self.jobs[job_id]
+        path = self.get_manifest_path(job_id)
+        if path.exists():
+            try:
+                with open(path, "r") as f:
+                    data = json.load(f)
+                    manifest = JobManifest(**data)
+                    self.jobs[job_id] = manifest
+                    return manifest
+            except Exception as e:
+                logger.error(f"Failed to load manifest for {job_id}: {e}")
+        return None
+
+    def estimate_job(
+        self,
+        metadata: VideoMetadata,
+        geometry: MaskGeometry,
+        settings: ProcessingSettings
+    ) -> EstimationResponse:
+        total_frames = metadata.total_frames
+        if settings.end_frame is not None and settings.end_frame > settings.start_frame:
+            total_frames = settings.end_frame - settings.start_frame + 1
+
+        if total_frames <= 0:
+            total_frames = int(max(1, round(metadata.duration * metadata.fps)))
+
+        # Estimation heuristics based on object type & quality
+        if settings.is_gemini_watermark or settings.ai_provider == "reverse_alpha":
+            frames_reverse_alpha = total_frames
+            frames_temporal = 0
+            frames_ai = 0
+            frames_classical = 0
+            estimated_api_calls = 0
+            est_sec = max(0.5, round(total_frames / 80.0, 1))
+            est_mb = (metadata.width * metadata.height * 3 * 2 * total_frames) / (1024 * 1024 * 10)
+            est_mb = max(20.0, round(est_mb, 1))
+            notes = [
+                "Gemini Reverse Alpha mode active: mathematical inverse alpha blending.",
+                f"Processing all {total_frames} frames losslessly at ~80-120 FPS locally (0 API calls, 0 hallucinations)."
+            ]
+            return EstimationResponse(
+                total_frames=total_frames,
+                frames_likely_ai=0,
+                frames_likely_temporal=0,
+                frames_likely_classical=0,
+                frames_likely_reverse_alpha=frames_reverse_alpha,
+                estimated_api_calls=0,
+                estimated_disk_mb=est_mb,
+                estimated_duration_sec=est_sec,
+                notes=notes,
+            )
+
+        if settings.object_type == "STATIC":
+            temporal_ratio = 0.85 if settings.quality_mode != "FAST" else 0.40
+            ai_ratio = 0.10 if settings.ai_provider == "gemini" else 0.0
+            classical_ratio = 1.0 - (temporal_ratio + ai_ratio)
+        else:
+            temporal_ratio = 0.65 if settings.quality_mode != "FAST" else 0.30
+            ai_ratio = 0.25 if settings.ai_provider == "gemini" else 0.0
+            classical_ratio = 1.0 - (temporal_ratio + ai_ratio)
+
+        if settings.ai_provider != "gemini" or settings.quality_mode == "FAST":
+            ai_ratio = 0.0
+            classical_ratio = 1.0 - temporal_ratio
+
+        frames_temporal = int(round(total_frames * temporal_ratio))
+        frames_ai = int(round(total_frames * ai_ratio))
+        frames_classical = max(0, total_frames - frames_temporal - frames_ai)
+
+        # Estimated API calls
+        estimated_api_calls = frames_ai if settings.ai_provider == "gemini" else 0
+
+        # Estimated disk space: input frames + output frames (~1MB/frame at 1080p PNG)
+        est_mb = (metadata.width * metadata.height * 3 * 2 * total_frames) / (1024 * 1024 * 10)
+        est_mb = max(20.0, round(est_mb, 1))
+
+        # Speed estimate: ~10 fps for temporal/classical, ~1.5 fps for AI
+        est_sec = (frames_temporal + frames_classical) / 12.0 + (frames_ai / 1.5)
+        est_sec = max(2.0, round(est_sec, 1))
+
+        notes = [
+            f"Using {settings.object_type} tracking mode with {settings.quality_mode} quality.",
+            f"Neighbor-frame background recovery will attempt to resolve ~{frames_temporal} frames without generative AI.",
+        ]
+        if estimated_api_calls > 0:
+            notes.append(f"Estimated ~{estimated_api_calls} Gemini API calls for unresolved complex regions.")
+        else:
+            notes.append("Local-only processing: 0 external API calls will be made.")
+
+        return EstimationResponse(
+            total_frames=total_frames,
+            frames_likely_ai=frames_ai,
+            frames_likely_temporal=frames_temporal,
+            frames_likely_classical=frames_classical,
+            frames_likely_reverse_alpha=0,
+            estimated_api_calls=estimated_api_calls,
+            estimated_disk_mb=est_mb,
+            estimated_duration_sec=est_sec,
+            notes=notes,
+        )
+
+    async def generate_preview(
+        self,
+        request: PreviewRequest,
+        video_metadata: VideoMetadata,
+        template_img: Optional[np.ndarray] = None
+    ) -> str:
+        """
+        Generates a 2-5 second preview clip around the requested timestamp.
+        """
+        job_id = f"preview_{uuid.uuid4().hex[:8]}"
+        job_dir = self.get_job_dir(job_id)
+        input_frames_dir = job_dir / "input_frames"
+        output_frames_dir = job_dir / "output_frames"
+        output_frames_dir.mkdir(parents=True, exist_ok=True)
+
+        fps = video_metadata.fps
+        start_frame = max(0, int(round(request.timestamp_sec * fps)))
+        preview_frames_count = int(round(request.duration_sec * fps))
+        end_frame = min(video_metadata.total_frames - 1, start_frame + preview_frames_count)
+
+        # Extract sub-range frames
+        frame_paths = FrameExtractor.extract_all_frames(
+            video_path=Path(video_metadata.file_path),
+            output_dir=input_frames_dir,
+            start_frame=start_frame,
+            end_frame=end_frame,
+            fps=fps
+        )
+
+        if not frame_paths:
+            raise RuntimeError("Failed to extract preview frames.")
+
+        # Load frames in memory
+        frames = [cv2.imread(str(fp)) for fp in frame_paths]
+        h, w = frames[0].shape[:2]
+
+        # Initial mask
+        initial_mask = MaskService.create_mask_from_geometry(
+            request.mask_geometry,
+            (h, w),
+            reference_frame=frames[0]
+        )
+
+        # Detect scene cuts
+        scene_cuts = SceneDetector.detect_scene_cuts(frames)
+
+        # Track masks
+        tracker = TrackingService.get_tracker(request.settings.object_type)
+        masks = []
+        curr_m = initial_mask.copy()
+        for idx in range(len(frames)):
+            if idx == 0:
+                masks.append(curr_m.copy())
+            else:
+                if idx in scene_cuts:
+                    curr_m = initial_mask.copy()
+                else:
+                    curr_m = tracker.track(frames[idx - 1], frames[idx], curr_m)
+                masks.append(curr_m.copy())
+
+        # Inpainting Pipeline
+        pipeline = InpaintingPipeline(request.settings)
+        prev_res = None
+
+        for idx, (f, m) in enumerate(zip(frames, masks)):
+            # Gather neighbor frames
+            neigh_f = {}
+            neigh_m = {}
+            for off in [1, -1, 2, -2, 5, -5]:
+                n_idx = idx + off
+                if 0 <= n_idx < len(frames):
+                    neigh_f[off] = frames[n_idx]
+                    neigh_m[off] = masks[n_idx]
+
+            is_cut = idx in scene_cuts
+            res_frame, _ = await pipeline.process_frame(
+                frame_idx=start_frame + idx,
+                curr_frame=f,
+                curr_mask=m,
+                prev_result_frame=prev_res,
+                neighbor_frames=neigh_f,
+                neighbor_masks=neigh_m,
+                is_scene_cut=is_cut
+            )
+            prev_res = res_frame
+            out_fp = output_frames_dir / f"frame_{start_frame + idx:06d}.png"
+            cv2.imwrite(str(out_fp), res_frame)
+
+        # Export preview video
+        preview_output = OUTPUT_DIR / f"{job_id}.mp4"
+        ExportService.export_video(
+            frames_dir=output_frames_dir,
+            original_video_path=Path(video_metadata.file_path),
+            output_path=preview_output,
+            metadata=video_metadata,
+            resolution=request.settings.export_resolution,
+            start_frame=start_frame
+        )
+
+        return f"/api/job/preview_file/{job_id}.mp4"
+
+    def start_job(
+        self,
+        video_metadata: VideoMetadata,
+        geometry: MaskGeometry,
+        settings: ProcessingSettings,
+        template_img: Optional[np.ndarray] = None
+    ) -> JobManifest:
+        job_id = f"job_{uuid.uuid4().hex[:10]}"
+        now = datetime.now().isoformat()
+
+        manifest = JobManifest(
+            job_id=job_id,
+            video_id=video_metadata.video_id,
+            created_at=now,
+            updated_at=now,
+            status="pending",
+            settings=settings,
+            mask_geometry=geometry,
+            progress=JobProgress(
+                stage="pending",
+                total_frames=video_metadata.total_frames,
+                message="Job queued"
+            )
+        )
+
+        self.save_manifest(manifest)
+        self.cancel_events[job_id] = asyncio.Event()
+        self.pause_events[job_id] = asyncio.Event()
+        self.pause_events[job_id].set()  # Not paused initially
+
+        task = asyncio.create_task(
+            self._run_job_async(job_id, video_metadata, geometry, settings, template_img)
+        )
+        self.active_tasks[job_id] = task
+        return manifest
+
+    async def _run_reverse_alpha_stream_job(
+        self,
+        job_id: str,
+        video_metadata: VideoMetadata,
+        geometry: MaskGeometry,
+        settings: ProcessingSettings
+    ):
+        manifest = self.load_manifest(job_id)
+        if not manifest:
+            return
+
+        start_time = time.time()
+        input_path = Path(video_metadata.file_path)
+        job_dir = self.get_job_dir(job_id)
+        temp_video = job_dir / "temp_clean_video.mp4"
+        final_output = OUTPUT_DIR / f"{job_id}_final.mp4"
+
+        try:
+            manifest.status = "inpainting"
+            manifest.progress.stage = "inpainting"
+            manifest.progress.message = "Removing watermark with Reverse Alpha Blending..."
+            self.save_manifest(manifest)
+
+            cap = cv2.VideoCapture(str(input_path))
+            if not cap.isOpened():
+                raise RuntimeError("Failed to open video stream.")
+
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or video_metadata.width
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or video_metadata.height
+            fps = float(cap.get(cv2.CAP_PROP_FPS)) or video_metadata.fps or 30.0
+            total_video_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or video_metadata.total_frames
+
+            start_f = settings.start_frame
+            end_f = settings.end_frame if settings.end_frame is not None else (total_video_frames - 1)
+            target_frames = max(1, end_f - start_f + 1)
+            manifest.progress.total_frames = target_frames
+
+            # Determine watermark position
+            pos = None
+            if geometry.rect:
+                pos = {
+                    "x": int(geometry.rect.x),
+                    "y": int(geometry.rect.y),
+                    "width": int(geometry.rect.width),
+                    "height": int(geometry.rect.height),
+                    "alpha_gain": settings.reverse_alpha_gain
+                }
+
+            # Spawn hardware accelerated FFmpeg encoder pipe
+            codec = "h264_videotoolbox" if HAS_VIDEOTOOLBOX else "libx264"
+            ffmpeg_cmd = [
+                FFMPEG_PATH,
+                "-y",
+                "-f", "rawvideo",
+                "-vcodec", "rawvideo",
+                "-s", f"{w}x{h}",
+                "-pix_fmt", "bgr24",
+                "-r", str(fps),
+                "-i", "-",
+                "-c:v", codec,
+                "-pix_fmt", "yuv420p",
+            ]
+            if codec == "h264_videotoolbox":
+                ffmpeg_cmd.extend(["-b:v", "14M", "-allow_sw", "1"])
+            else:
+                ffmpeg_cmd.extend(["-crf", "17", "-preset", "fast"])
+            ffmpeg_cmd.append(str(temp_video))
+
+            logger.info(f"Streaming reverse alpha into: {' '.join(ffmpeg_cmd)}")
+            proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            frame_idx = 0
+            processed_count = 0
+
+            try:
+                while cap.isOpened():
+                    ret, frame = cap.read()
+                    if not ret or frame is None:
+                        break
+
+                    if frame_idx < start_f:
+                        frame_idx += 1
+                        continue
+                    if frame_idx > end_f:
+                        break
+
+                    # Check pause & cancellation
+                    await self.pause_events[job_id].wait()
+                    if self.cancel_events[job_id].is_set():
+                        proc.kill()
+                        manifest.status = "cancelled"
+                        manifest.progress.stage = "cancelled"
+                        manifest.progress.message = "Job cancelled."
+                        self.save_manifest(manifest)
+                        return
+
+                    # Fast vectorized Reverse Alpha removal
+                    cleaned, pos = reverse_alpha_remover.remove_watermark_from_frame(
+                        frame=frame,
+                        position=pos,
+                        alpha_gain=settings.reverse_alpha_gain
+                    )
+
+                    proc.stdin.write(cleaned.tobytes())
+
+                    processed_count += 1
+                    frame_idx += 1
+                    manifest.completed_frames.append(frame_idx)
+                    manifest.progress.frames_reverse_alpha += 1
+
+                    # Yield to event loop and update progress every 4 frames (every ~30ms)
+                    if processed_count % 4 == 0 or processed_count == target_frames:
+                        elapsed = time.time() - start_time
+                        pct = min(99.0, (processed_count / target_frames) * 100.0)
+                        fps_speed = processed_count / elapsed if elapsed > 0 else 1.0
+                        eta = (target_frames - processed_count) / fps_speed if fps_speed > 0 else 0.0
+
+                        manifest.progress.current_frame = processed_count
+                        manifest.progress.percentage = round(pct, 1)
+                        manifest.progress.elapsed_sec = round(elapsed, 1)
+                        manifest.progress.eta_sec = round(eta, 1)
+                        manifest.progress.fps_speed = round(fps_speed, 1)
+                        manifest.progress.message = f"Removing watermark: {processed_count}/{target_frames} frames ({int(fps_speed)} FPS)"
+                        self.save_manifest(manifest)
+                        await asyncio.sleep(0)
+
+            finally:
+                cap.release()
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.wait()
+
+            # Stage: Audio Remuxing
+            manifest.status = "encoding"
+            manifest.progress.stage = "encoding"
+            manifest.progress.message = "Remuxing original audio..."
+            self.save_manifest(manifest)
+
+            # Copy audio stream losslessly
+            remux_cmd = [
+                FFMPEG_PATH, "-y",
+                "-i", str(temp_video),
+                "-i", str(input_path),
+                "-map", "0:v:0",
+                "-map", "1:a:0?",
+                "-c:v", "copy",
+                "-c:a", "copy",
+                "-shortest",
+                str(final_output)
+            ]
+            await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            if not final_output.exists() or final_output.stat().st_size < 100:
+                shutil.copy(str(temp_video), str(final_output))
+
+            manifest.status = "completed"
+            manifest.progress.stage = "completed"
+            manifest.progress.percentage = 100.0
+            manifest.progress.message = "Watermark removed successfully!"
+            manifest.output_path = str(final_output)
+            self.save_manifest(manifest)
+
+        except Exception as e:
+            logger.exception(f"Streaming job {job_id} failed: {e}")
+            manifest.status = "failed"
+            manifest.progress.stage = "failed"
+            manifest.progress.message = f"Error: {str(e)}"
+            manifest.error = str(e)
+            self.save_manifest(manifest)
+
+    async def _run_job_async(
+        self,
+        job_id: str,
+        video_metadata: VideoMetadata,
+        geometry: MaskGeometry,
+        settings: ProcessingSettings,
+        template_img: Optional[np.ndarray] = None
+    ):
+        # Fast streaming path for Reverse Alpha Blending
+        if settings.is_gemini_watermark or settings.ai_provider == "reverse_alpha":
+            return await self._run_reverse_alpha_stream_job(job_id, video_metadata, geometry, settings)
+
+        manifest = self.load_manifest(job_id)
+        if not manifest:
+            return
+
+        job_dir = self.get_job_dir(job_id)
+        input_frames_dir = job_dir / "input_frames"
+        output_frames_dir = job_dir / "output_frames"
+        output_frames_dir.mkdir(parents=True, exist_ok=True)
+
+        start_time = time.time()
+
+        try:
+            # Stage 1: Extraction
+            manifest.status = "extracting"
+            manifest.progress.stage = "extracting"
+            manifest.progress.message = "Extracting video frames..."
+            self.save_manifest(manifest)
+
+            start_f = settings.start_frame
+            end_f = settings.end_frame if settings.end_frame is not None else (video_metadata.total_frames - 1)
+            total_target_frames = end_f - start_f + 1
+            manifest.progress.total_frames = total_target_frames
+
+            frame_paths = await asyncio.to_thread(
+                FrameExtractor.extract_all_frames,
+                video_path=Path(video_metadata.file_path),
+                output_dir=input_frames_dir,
+                start_frame=start_f,
+                end_frame=end_f,
+                fps=video_metadata.fps
+            )
+
+            if not frame_paths:
+                raise RuntimeError("No frames extracted.")
+
+            # Stage 2: Scene Detection
+            manifest.status = "analyzing"
+            manifest.progress.stage = "analyzing"
+            manifest.progress.message = "Detecting scene cuts..."
+            self.save_manifest(manifest)
+
+            # Sample frames for scene cuts
+            sample_frames = [cv2.imread(str(fp)) for fp in frame_paths]
+            scene_cuts = SceneDetector.detect_scene_cuts(sample_frames)
+
+            # Stage 3: Mask Generation & Tracking
+            manifest.status = "tracking"
+            manifest.progress.stage = "tracking"
+            manifest.progress.message = "Generating masks and tracking overlay..."
+            self.save_manifest(manifest)
+
+            h, w = sample_frames[0].shape[:2]
+            initial_mask = MaskService.create_mask_from_geometry(geometry, (h, w), sample_frames[0])
+
+            tracker = TrackingService.get_tracker(settings.object_type)
+            masks = []
+            curr_m = initial_mask.copy()
+
+            for idx in range(len(sample_frames)):
+                if idx == 0:
+                    masks.append(curr_m.copy())
+                else:
+                    if idx in scene_cuts:
+                        curr_m = initial_mask.copy()
+                    else:
+                        curr_m = tracker.track(sample_frames[idx - 1], sample_frames[idx], curr_m)
+                    masks.append(curr_m.copy())
+
+            # Stage 4: Inpainting & Reconstruction
+            manifest.status = "inpainting"
+            manifest.progress.stage = "inpainting"
+            manifest.progress.message = "Reconstructing frames..."
+            self.save_manifest(manifest)
+
+            pipeline = InpaintingPipeline(settings)
+            prev_result = None
+
+            completed_set = set(manifest.completed_frames)
+
+            for idx, (fp, m) in enumerate(zip(frame_paths, masks)):
+                frame_num = start_f + idx
+
+                # Check pause event
+                await self.pause_events[job_id].wait()
+
+                # Check cancellation
+                if self.cancel_events[job_id].is_set():
+                    manifest.status = "cancelled"
+                    manifest.progress.stage = "cancelled"
+                    manifest.progress.message = "Job cancelled by user."
+                    self.save_manifest(manifest)
+                    return
+
+                # Check frame cache
+                out_fp = output_frames_dir / f"frame_{frame_num:06d}.png"
+                if frame_num in completed_set and out_fp.exists():
+                    prev_result = cv2.imread(str(out_fp))
+                    continue
+
+                curr_f = sample_frames[idx]
+
+                # Neighbor frames for background recovery
+                neigh_f = {}
+                neigh_m = {}
+                for off in [1, -1, 2, -2, 5, -5, 10, -10, 20, -20]:
+                    n_idx = idx + off
+                    if 0 <= n_idx < len(sample_frames):
+                        neigh_f[off] = sample_frames[n_idx]
+                        neigh_m[off] = masks[n_idx]
+
+                is_cut = idx in scene_cuts
+                res_f, method = await pipeline.process_frame(
+                    frame_idx=frame_num,
+                    curr_frame=curr_f,
+                    curr_mask=m,
+                    prev_result_frame=prev_result,
+                    neighbor_frames=neigh_f,
+                    neighbor_masks=neigh_m,
+                    is_scene_cut=is_cut
+                )
+
+                cv2.imwrite(str(out_fp), res_f)
+                prev_result = res_f
+
+                # Track statistics
+                if method.startswith("reverse_alpha"):
+                    manifest.progress.frames_reverse_alpha += 1
+                elif method.startswith("temporal"):
+                    manifest.progress.frames_temporal_recovered += 1
+                elif method.startswith("gemini"):
+                    manifest.progress.frames_ai_reconstructed += 1
+                elif method.startswith("classical"):
+                    manifest.progress.frames_classical_inpainted += 1
+
+                manifest.completed_frames.append(frame_num)
+                completed_set.add(frame_num)
+
+                # Progress metrics
+                elapsed = time.time() - start_time
+                done_count = len(manifest.completed_frames)
+                pct = min(99.0, (done_count / total_target_frames) * 100.0)
+                fps_speed = done_count / elapsed if elapsed > 0 else 1.0
+                eta = (total_target_frames - done_count) / fps_speed if fps_speed > 0 else 0.0
+
+                manifest.progress.current_frame = done_count
+                manifest.progress.percentage = round(pct, 1)
+                manifest.progress.elapsed_sec = round(elapsed, 1)
+                manifest.progress.eta_sec = round(eta, 1)
+                manifest.progress.fps_speed = round(fps_speed, 2)
+                manifest.progress.message = f"Processing frame {done_count}/{total_target_frames} ({method})"
+
+                if idx % 5 == 0 or idx == total_target_frames - 1:
+                    self.save_manifest(manifest)
+
+            # Stage 5: Encoding & Audio Remux
+            manifest.status = "encoding"
+            manifest.progress.stage = "encoding"
+            manifest.progress.message = "Encoding final video and preserving audio..."
+            self.save_manifest(manifest)
+
+            final_output = OUTPUT_DIR / f"{job_id}_final.mp4"
+            ExportService.export_video(
+                frames_dir=output_frames_dir,
+                original_video_path=Path(video_metadata.file_path),
+                output_path=final_output,
+                metadata=video_metadata,
+                resolution=settings.export_resolution,
+                codec=settings.export_codec,
+                start_frame=start_f
+            )
+
+            manifest.status = "completed"
+            manifest.progress.stage = "completed"
+            manifest.progress.percentage = 100.0
+            manifest.progress.message = "Processing complete!"
+            manifest.output_path = str(final_output)
+            self.save_manifest(manifest)
+
+        except Exception as e:
+            logger.exception(f"Job {job_id} failed: {e}")
+            manifest.status = "failed"
+            manifest.progress.stage = "failed"
+            manifest.progress.message = f"Error: {str(e)}"
+            manifest.error = str(e)
+            self.save_manifest(manifest)
+
+    def pause_job(self, job_id: str) -> bool:
+        if job_id in self.pause_events:
+            self.pause_events[job_id].clear()
+            manifest = self.load_manifest(job_id)
+            if manifest:
+                manifest.status = "paused"
+                manifest.progress.stage = "paused"
+                manifest.progress.message = "Job paused."
+                self.save_manifest(manifest)
+            return True
+        return False
+
+    def resume_job(self, job_id: str) -> bool:
+        if job_id in self.pause_events:
+            self.pause_events[job_id].set()
+            manifest = self.load_manifest(job_id)
+            if manifest:
+                manifest.status = "inpainting"
+                manifest.progress.stage = "inpainting"
+                manifest.progress.message = "Resuming reconstruction..."
+                self.save_manifest(manifest)
+            return True
+        return False
+
+    def cancel_job(self, job_id: str) -> bool:
+        if job_id in self.cancel_events:
+            self.cancel_events[job_id].set()
+            if job_id in self.pause_events:
+                self.pause_events[job_id].set()  # Unpause so it can exit
+            return True
+        return False
+
+job_manager = JobManager()
+
