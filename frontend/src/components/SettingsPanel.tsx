@@ -249,6 +249,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         {/* Tab 3: AI & Engine Settings */}
         {activeTab === 'ai' && (
           <div className="p-4 space-y-4">
+            {/* Dual Processing Engine Selection */}
+            <div>
+              <label className="text-xs font-semibold text-slate-300 block mb-2">Processing Engine Architecture</label>
+              <div className="grid grid-cols-3 gap-1 bg-dark-900 p-1 rounded-lg border border-dark-600">
+                {[
+                  { id: 'auto', label: '✨ Auto', title: 'Auto-detect GPU capabilities' },
+                  { id: 'browser_webgpu', label: '⚡ WebGPU', title: '100% Local GPU Execution' },
+                  { id: 'server', label: '🖥️ Server', title: 'Server FFmpeg High-Bit Pipeline' },
+                ].map((item) => {
+                  const isActive = (settings.processing_engine || 'auto') === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSettingsChange({ ...settings, processing_engine: item.id as any })}
+                      className={`py-1.5 text-[10px] font-medium rounded text-center transition-all ${
+                        isActive
+                          ? 'bg-violet-600 text-white font-semibold shadow'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                      title={item.title}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-slate-500 mt-1">
+                {(settings.processing_engine || 'auto') === 'browser_webgpu'
+                  ? '⚡ Client WebGPU: Runs locally in your browser GPU (0 upload MB).'
+                  : (settings.processing_engine || 'auto') === 'server'
+                  ? '🖥️ Server Native: Executes high-bit depth FFmpeg stream server-side.'
+                  : '✨ Auto: Auto-selects WebGPU if hardware acceleration is ready.'}
+              </p>
+            </div>
+
             {/* Quality Preset */}
             <div>
               <label className="text-xs font-semibold text-slate-300 block mb-2">Quality Preset</label>

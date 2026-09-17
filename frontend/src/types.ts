@@ -213,7 +213,31 @@ export interface MaskGeometry {
   custom_mask_data_url?: string;
 }
 
+export type ProcessingEngine = 'auto' | 'browser_webgpu' | 'server';
+
+export interface WebGPUCapabilityResult {
+  has_webgpu: boolean;
+  has_webcodecs_decoder: boolean;
+  has_webcodecs_encoder: boolean;
+  supported_encoders: string[];
+  recommended_engine: ProcessingEngine;
+  device_name?: string;
+  vendor_name?: string;
+}
+
+export interface BrowserEngineProgress {
+  current_frame: number;
+  total_frames: number;
+  percentage: number;
+  fps: number;
+  status: 'idle' | 'initializing' | 'processing' | 'encoding' | 'completed' | 'failed' | 'fallback_server';
+  message: string;
+  blob_url?: string;
+  error_message?: string;
+}
+
 export interface ProcessingSettings {
+  processing_engine?: ProcessingEngine;
   quality_mode: 'FAST' | 'BALANCED' | 'HIGH_QUALITY';
   object_type: 'STATIC' | 'MOVING' | 'SEMI_TRANSPARENT';
   ai_provider: 'reverse_alpha' | 'local_classical';
@@ -264,6 +288,7 @@ export interface JobProgress {
   frames_ai_reconstructed: number;
   frames_classical_inpainted: number;
   frames_reverse_alpha?: number;
+  engine_used?: string;
 }
 
 export interface JobManifest {
@@ -278,6 +303,7 @@ export interface JobManifest {
   failed_frames: number[];
   output_path?: string;
   preview_path?: string;
+  engine_used?: string;
   audio_status?: AudioExecutionStatus;
   hdr_status?: HDRStatusInfo;
   quality_analysis?: SourceQualityAnalysis;

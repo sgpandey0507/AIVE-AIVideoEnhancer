@@ -20,6 +20,12 @@ import {
   AlertTriangle, ShieldAlert, Info
 } from 'lucide-react';
 
+import { probeWebGPUCapabilities } from './engine/capability';
+import { resolveProcessingEngine } from './engine/engine_router';
+import { BrowserWebGPUEngine } from './engine/browser_engine';
+import { BrowserEnginePreview } from './components/BrowserEnginePreview';
+import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
+
 export default function App() {
   const [videoMetadata, setVideoMetadata] = useState<VideoMetadata | null>(null);
   const [currentFrame, setCurrentFrame] = useState<number>(0);
@@ -27,6 +33,25 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<'rect' | 'brush' | 'eraser' | 'polygon'>('rect');
   const [brushRadius, setBrushRadius] = useState<number>(18);
   const [activeView, setActiveView] = useState<'editor' | 'preview'>('preview');
+
+  // WebGPU & Dual Engine State
+  const [webgpuCapabilities, setWebgpuCapabilities] = useState<WebGPUCapabilityResult | null>(null);
+  const [browserEngineProgress, setBrowserEngineProgress] = useState<BrowserEngineProgress>({
+    current_frame: 0,
+    total_frames: 0,
+    percentage: 0,
+    fps: 0,
+    status: 'idle',
+    message: 'Idle',
+  });
+  const videoElementRef = useRef<HTMLVideoElement | null>(null);
+
+  // Probe WebGPU capabilities on startup
+  useEffect(() => {
+    probeWebGPUCapabilities().then((res) => {
+      setWebgpuCapabilities(res);
+    });
+  }, []);
 
   // Mode: Simple (1-Click) vs Advanced (Canvas Mask Editor)
   const [isAdvancedMode, setIsAdvancedMode] = useState<boolean>(false);
@@ -451,6 +476,35 @@ export default function App() {
       return;
     }
 
+    const engineChoice = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
+
+    if (engineChoice.engine === 'browser_webgpu' && videoElementRef.current) {
+      // Execute 100% Client-Side WebGPU Processing Engine
+      setIsStartingJob(true);
+      try {
+        const engine = new BrowserWebGPUEngine();
+        await engine.processVideo(
+          videoElementRef.current,
+          maskGeometry,
+          settings,
+          (prog) => setBrowserEngineProgress(prog)
+        );
+      } catch (err: any) {
+        setErrorMessage(err.message || 'Browser WebGPU execution error. Falling back to Server Native Engine.');
+        // Fallback to Server Native Engine
+        await executeServerJob();
+      } finally {
+        setIsStartingJob(false);
+      }
+      return;
+    }
+
+    // Execute Server Native Engine
+    await executeServerJob();
+  };
+
+  const executeServerJob = async () => {
+    if (!videoMetadata) return;
     setIsStartingJob(true);
 
     try {
@@ -563,6 +617,16 @@ export default function App() {
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               100% Local Non-AI • Single-Pass Encode
             </span>
+            {webgpuCapabilities?.has_webgpu ? (
+              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-semibold flex items-center gap-1" title={webgpuCapabilities.device_name || 'WebGPU Ready'}>
+                <Zap size={12} className="text-violet-400" />
+                WebGPU Hardware Accelerated
+              </span>
+            ) : (
+              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-medium">
+                Server Native Active
+              </span>
+            )}
           </div>
         </div>
 
@@ -612,6 +676,18 @@ export default function App() {
             ✕
           </button>
         </div>
+      )}
+
+      {/* Hidden Video Element for WebGPU Frame Extraction */}
+      {videoMetadata && (
+        <video
+          ref={videoElementRef}
+          src={`/api/video/${videoMetadata.video_id}/stream`}
+          crossOrigin="anonymous"
+          className="hidden"
+          muted
+          playsInline
+        />
       )}
 
       {/* Main Container */}
@@ -755,6 +831,10 @@ export default function App() {
                     />
                   </label>
                 </div>
+              </div>
+            ) : browserEngineProgress.status !== 'idle' ? (
+              <div className="w-full max-w-xl">
+                <BrowserEnginePreview progress={browserEngineProgress} />
               </div>
             ) : isJobProcessing && activeJob ? (
               /* PROCESSING STATE: LIVE PROGRESS BAR */

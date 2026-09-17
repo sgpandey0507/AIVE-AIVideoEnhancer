@@ -283,6 +283,9 @@ class ProcessingSettings(BaseModel):
     preserve_audio: bool = True
     allow_hdr_sdr_processing: bool = False
     
+    # Processing Engine Selection (Dual Engine Architecture)
+    processing_engine: str = "auto"       # auto, browser_webgpu, server
+
     # Dynamic Range & SDR -> HDR10 Conversion Options
     dynamic_range_mode: str = "preserve"  # preserve, enhanced_sdr, convert_hdr10
     hdr_style: str = "bright"             # bright, natural, cinema
@@ -304,6 +307,7 @@ class JobProgress(BaseModel):
     frames_ai_reconstructed: int = 0
     frames_classical_inpainted: int = 0
     frames_reverse_alpha: int = 0
+    engine_used: Optional[str] = None  # server, browser_webgpu
 
 class JobManifest(BaseModel):
     job_id: str
@@ -318,6 +322,7 @@ class JobManifest(BaseModel):
     output_path: Optional[str] = None
     preview_path: Optional[str] = None
     audio_status: Optional[AudioExecutionStatus] = None
+    engine_used: Optional[str] = None  # server, browser_webgpu
     hdr_status: Optional[HDRStatusInfo] = None
     quality_analysis: Optional[SourceQualityAnalysis] = None
     enhancement_plan: Optional[ResolvedEnhancementPlan] = None
