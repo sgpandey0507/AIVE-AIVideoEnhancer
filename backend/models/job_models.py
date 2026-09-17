@@ -285,7 +285,7 @@ class ProcessingSettings(BaseModel):
     
     # Dynamic Range & SDR -> HDR10 Conversion Options
     dynamic_range_mode: str = "preserve"  # preserve, enhanced_sdr, convert_hdr10
-    hdr_style: str = "natural"            # natural, bright, cinema
+    hdr_style: str = "bright"             # bright, natural, cinema
     hdr_peak: int = 600                   # 600, 1000
     
     start_frame: int = 0

@@ -214,7 +214,7 @@ class HighBitDepthFramePipeline:
         encoder_preset: Optional[str] = None,
         crf: Optional[int] = None,
         dynamic_range_mode: str = "preserve",
-        hdr_style: str = "natural",
+        hdr_style: str = "bright",
         hdr_peak: int = 600,
         scene_cut_indices: Optional[List[int]] = None,
         progress_callback: Optional[Any] = None,

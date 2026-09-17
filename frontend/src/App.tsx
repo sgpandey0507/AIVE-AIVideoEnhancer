@@ -85,7 +85,7 @@ export default function App() {
     pixel_format_mode: 'auto',
     grain_preservation: true,
     dynamic_range_mode: 'preserve',
-    hdr_style: 'natural',
+    hdr_style: 'bright',
     hdr_peak: 600,
   });
 
@@ -1114,12 +1114,12 @@ export default function App() {
                                     <div>
                                       <label className="text-[10px] font-semibold text-slate-400 block mb-1">Conversion Style</label>
                                       <select
-                                        value={settings.hdr_style || 'natural'}
+                                        value={settings.hdr_style || 'bright'}
                                         onChange={(e) => setSettings({ ...settings, hdr_style: e.target.value as any })}
                                         className="w-full bg-[#111827] text-[11px] text-slate-200 rounded-lg p-1.5 border border-slate-700 focus:outline-none focus:border-violet-500"
                                       >
-                                        <option value="natural">🌿 Natural (Recommended)</option>
-                                        <option value="bright">☀️ Bright (Vivid TV)</option>
+                                        <option value="bright">☀️ Bright (Vivid TV - Recommended)</option>
+                                        <option value="natural">🌿 Natural</option>
                                         <option value="cinema">🎬 Cinema (Gentle Rolloff)</option>
                                       </select>
                                     </div>

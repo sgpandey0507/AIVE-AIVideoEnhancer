@@ -392,7 +392,7 @@ def main():
     p_remove.add_argument("--no-polish", action="store_true", help="Disable bilateral footprint polish filter")
     p_remove.add_argument("--allow-hdr-sdr-processing", action="store_true", help="Acknowledge and allow processing HDR source as SDR-compatible output")
     p_remove.add_argument("--dynamic-range", default="preserve", choices=["preserve", "enhanced-sdr", "hdr10"], help="Dynamic range mode (preserve, enhanced-sdr, hdr10)")
-    p_remove.add_argument("--hdr-style", default="natural", choices=["natural", "bright", "cinema"], help="SDR to HDR10 conversion preset style")
+    p_remove.add_argument("--hdr-style", default="bright", choices=["natural", "bright", "cinema"], help="SDR to HDR10 conversion preset style")
     p_remove.add_argument("--hdr-peak", type=int, default=600, choices=[600, 1000], help="Target peak luminance in nits (600, 1000)")
     p_remove.add_argument("--start-frame", type=int, default=0, help="Start frame index")
     p_remove.add_argument("--end-frame", type=int, default=None, help="End frame index")
