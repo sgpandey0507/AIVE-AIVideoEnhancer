@@ -57,7 +57,7 @@ def cmd_inspect(args):
         print(f" Color Range:         {'Full (PC 0-255)' if meta.color.color_range == 'pc' else 'Limited (TV 16-235)'}")
     if meta.hdr_status and meta.hdr_status.is_hdr:
         print(f" HDR Status:          YES ({meta.hdr_status.hdr_type or 'HDR'} • {meta.hdr_status.bit_depth}-bit)")
-        print(f" Pipeline Support:    Limited / 8-bit SDR pipeline only (Native 10-bit HDR not preserved)")
+        print(f" Pipeline Support:    Native 10-bit HDR Preservation Enabled" if meta.hdr_status.safe_for_current_pipeline else f" Pipeline Support:    Unsupported / Blocked ({meta.hdr_status.warning_message or 'HDR format not supported'})")
     else:
         print(f" Dynamic Range:       SDR (8-bit Standard Dynamic Range)")
 
@@ -209,7 +209,7 @@ def cmd_remove(args):
         export_quality_preset=args.preset,
         export_crf=args.crf,
         dynamic_range_mode=getattr(args, "dynamic_range", "preserve").replace("-", "_"),
-        hdr_style=getattr(args, "hdr_style", "natural"),
+        hdr_style=getattr(args, "hdr_style", "bright"),
         hdr_peak=getattr(args, "hdr_peak", 600),
         preserve_audio=True,
         allow_hdr_sdr_processing=getattr(args, "allow_hdr_sdr_processing", False),

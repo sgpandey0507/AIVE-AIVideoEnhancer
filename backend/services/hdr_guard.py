@@ -1,22 +1,17 @@
 """
 MIDYIM GEMINI WATERMARK REMOVER - HDR Detection and Safety Guard
-Centralized HDR inspection, classification, and hard-block policy.
+Centralized HDR inspection, classification, and safety policy.
 
 ARCHITECTURE CONTRACT:
-- PQ (SMPTE ST 2084) / HDR10: BLOCKED — no tone mapping implemented
-- HLG (ARIB STD-B67): BLOCKED — no tone mapping implemented
-- Dolby Vision: BLOCKED — dynamic HDR metadata cannot be preserved
+- PQ (SMPTE ST 2084) / HDR10: SUPPORTED when NATIVE_HDR_PIPELINE_ENABLED (10-bit native preservation)
+- HLG (ARIB STD-B67): SUPPORTED when NATIVE_HDR_PIPELINE_ENABLED (10-bit native preservation)
+- SDR_HIGH_BIT_DEPTH (10-bit BT.709): SUPPORTED (processed in 16-bit precision)
+- SDR_8BIT (standard 8-bit BT.709): SUPPORTED
+
+UNSUPPORTED / BLOCKED PATHS:
+- DOLBY_VISION_UNSUPPORTED: BLOCKED (dynamic metadata cannot be preserved)
+- HDR10_PLUS_UNSUPPORTED: BLOCKED (dynamic metadata cannot be preserved)
 - HDR_UNCERTAIN (BT.2020 with unknown transfer): BLOCKED
-- SDR_HIGH_BIT_DEPTH (10-bit BT.709): ALLOWED with precision-loss disclosure
-- SDR_8BIT (standard 8-bit BT.709): ALLOWED
-
-Native HDR → SDR tone mapping is NOT implemented.
-No colour-managed conversion (PQ decode, BT.2020 → BT.709 gamut mapping,
-BT.709 transfer encode) is performed anywhere in the current pipeline.
-The future interface is reserved as ColorPipeline.convert_hdr_to_sdr()
-but is currently unsupported.
-
-DO NOT add an acknowledgement bypass for true HDR classifications.
 """
 
 import logging

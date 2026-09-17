@@ -19,16 +19,15 @@ A premier, **100% LOCAL, NON-AI** video watermark-restoration, quality enhanceme
   - Direct stream pass-through (`-c:a copy`) for native MP4-compatible audio codecs (AAC, MP3, AC3, ALAC) with sample-accurate timestamp alignment (`-avoid_negative_ts make_zero`).
   - High-bitrate deterministic transcode (`-c:a aac -b:a 192k/384k`) for non-MP4 formats (Opus, Vorbis, FLAC, PCM) to prevent silent or corrupt playback across QuickTime and web browsers.
   - Transparent reporting: Every job reports `COPIED`, `TRANSCODED`, or `NO_AUDIO`.
-- **8-Bit SDR Processing Pipeline & HDR Safety Guard**:
-  - The internal restoration engine operates in 8-bit SDR color space.
-  - Deep HDR analysis detects PQ (SMPTE 2084), HLG (ARIB STD-B67), and 10/12-bit streams.
-  - HDR safety guard blocks accidental SDR tone-clipping: Requires explicit user acknowledgement (`--allow-hdr-sdr-processing` in CLI or confirmation in Web GUI) before processing.
-  - Safe SDR BT.709 color tagging is emitted to ensure consistent, non-washed-out playback on standard displays.
+- **High-Bit Depth & Native HDR Preservation Pipeline**:
+  - Native 10-bit HDR10/PQ and HLG stream preservation with float32/uint16 high-precision processing.
+  - Full metadata passthrough and preservation for HDR color transfer functions, primaries, and matrix coefficients.
+  - Deep HDR analysis detects unsupported dynamic metadata formats (Dolby Vision, HDR10+) and blocks processing to prevent dynamic metadata loss.
 - **Deterministic SDR → HDR10 Conversion Engine (Optional)**:
-  - High-precision local mathematical inverse tone mapping ($100\text{ nits SDR} \rightarrow 600\text{--}1000\text{ nits HDR10}$ presentation).
-  - Spatial variance weighting protects large flat white surfaces while fully expanding specular highlights.
+  - High-precision local mathematical inverse tone mapping ($100\text{ nits SDR} \rightarrow 600\text{--}1000\text{ nits HDR10}$ presentation) powered by smooth luminance-driven tone mapping.
+  - Smooth luminance weighting protects diffuse white levels while gracefully expanding specular highlights.
   - Generates HEVC Main10 `yuv420p10le` streams with compliant SMPTE ST 2084 (PQ), BT.2020 primaries/matrix, and static mastering display metadata (`master-display`, `max-cll`).
-  - Three preset styles: **Natural** (~180 nits diffuse white), **Bright** (~250 nits), and **Cinema** (~140 nits).
+  - Preset styles: **Bright** (~250 nits, default), **Natural** (~180 nits diffuse white), and **Cinema** (~140 nits). Default target peak luminance is **600 nits**.
   - Explicitly labeled **"Converted HDR10"** / **"SDR → HDR10 Presentation"** (100% non-AI, single-pass encode).
 - **Aspect-Ratio-Preserving Resolution Policy**:
   - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
@@ -87,10 +86,10 @@ Open **`http://127.0.0.1:8765`** in your browser.
 | `--sharpen-strength` | Unsharp strength parameter (`0.10` to `0.80`) | `0.25` |
 | `--codec` | Video encoder (`auto`, `h264`, `hevc`, `prores`) | `auto` |
 | `--preset` | Quality tier (`standard`, `high`, `max`, `near_lossless`) | `high` |
-| `--allow-hdr-sdr-processing` | Acknowledge processing HDR/10-bit video as 8-bit SDR BT.709 | Off (Required for HDR) |
-| `--dynamic-range` | Dynamic Range mode (`preserve`, `enhanced_sdr`, `convert_hdr10`) | `preserve` |
-| `--hdr-style` | Preset style for HDR10 conversion (`natural`, `bright`, `cinema`) | `natural` |
-| `--hdr-peak` | Peak mastering luminance in nits (`600`, `1000`) | `1000` |
+| `--allow-hdr-sdr-processing` | Legacy flag: Acknowledge processing HDR source as SDR | Off |
+| `--dynamic-range` | Dynamic Range mode (`preserve`, `enhanced_sdr`, `hdr10`) | `preserve` |
+| `--hdr-style` | Preset style for HDR10 conversion (`natural`, `bright`, `cinema`) | `bright` |
+| `--hdr-peak` | Peak mastering luminance in nits (`600`, `1000`) | `600` |
 | `--no-polish` | Disable bilateral footprint polish filter | Active |
 
 ---

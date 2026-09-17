@@ -11,7 +11,18 @@ export interface ColorMetadata {
 
 export interface HDRStatusInfo {
   is_hdr: boolean;
-  classification: 'SDR_SAFE' | 'HDR_UNSUPPORTED' | 'HDR_METADATA_UNCERTAIN';
+  classification:
+    | 'SDR_8BIT'
+    | 'SDR_HIGH_BIT_DEPTH'
+    | 'HDR10_PQ'
+    | 'HDR_HLG'
+    | 'DOLBY_VISION_UNSUPPORTED'
+    | 'HDR10_PLUS_UNSUPPORTED'
+    | 'HDR_UNCERTAIN'
+    | 'SDR_SAFE'
+    | 'HDR_UNSUPPORTED'
+    | 'HDR_METADATA_UNCERTAIN'
+    | string;
   hdr_type?: string;
   bit_depth: number;
   primaries?: string;
@@ -103,11 +114,13 @@ export interface SourceQualityAnalysis {
 }
 
 export interface ResolvedEnhancementPlan {
-  mode: string;
-  performance: string;
+  enhancement_mode: string;
+  performance_mode: string;
   playback_target: string;
-  source_width: number;
-  source_height: number;
+  mode?: string;             // Legacy alias for compatibility
+  performance?: string;      // Legacy alias for compatibility
+  source_width?: number;
+  source_height?: number;
   target_width: number;
   target_height: number;
   scaler_applied: boolean;
@@ -129,11 +142,14 @@ export interface ResolvedEnhancementPlan {
   video_encoder: string;
   encoder_preset?: string;
   crf?: number;
-  video_bitrate?: string;
+  bitrate_target?: string;
+  video_bitrate?: string;   // Legacy alias for compatibility
   color_space?: string;
   color_primaries?: string;
   color_transfer?: string;
   color_range?: string;
+  audio_action?: string;
+  audio_codec?: string;
   full_vf_filter?: string;
   reasons: string[];
 }

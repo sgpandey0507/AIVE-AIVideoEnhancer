@@ -109,6 +109,7 @@ export default function App() {
     sharpen_mode: 'auto',
     pixel_format_mode: 'auto',
     grain_preservation: true,
+    processing_engine: 'auto',
     dynamic_range_mode: 'preserve',
     hdr_style: 'bright',
     hdr_peak: 600,
