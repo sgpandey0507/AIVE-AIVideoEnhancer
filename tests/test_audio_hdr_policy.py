@@ -12,9 +12,11 @@ from backend.config import FFMPEG_PATH
 from backend.models.job_models import (
     AudioExecutionStatus,
     ColorMetadata,
+    HDRStatusInfo,
     MaskGeometry,
     ProcessingSettings,
     RectSelection,
+    VideoMetadata,
 )
 from backend.services.audio_policy import AudioExportPolicy
 from backend.services.hdr_guard import HDRGuard, HDRClassification, ColorPipeline
@@ -97,8 +99,8 @@ def test_audio_no_audio():
 # 2. HARDENED HDR SAFETY TESTS
 # ==============================================================================
 
-def test_hdr_pq_blocked():
-    """HDR PQ (SMPTE ST 2084) must be classified as HDR_PQ and hard-blocked."""
+def test_hdr_pq_native_supported():
+    """HDR PQ (SMPTE ST 2084) is classified as HDR10_PQ and supported via native HDR pipeline."""
     status = HDRGuard.detect_hdr(
         color_primaries="bt2020",
         color_transfer="smpte2084",
@@ -106,15 +108,15 @@ def test_hdr_pq_blocked():
         bit_depth=10,
         pixel_format="yuv420p10le",
     )
-    assert status.classification == HDRClassification.HDR_PQ
+    assert status.classification == HDRClassification.HDR10_PQ
     assert status.is_hdr is True
-    assert status.safe_for_current_pipeline is False
+    assert status.safe_for_current_pipeline is True
     assert status.hdr_type == "PQ"
-    assert HDRGuard.is_hard_blocked(status) is True
+    assert HDRGuard.is_hard_blocked(status) is False
 
 
-def test_hdr_hlg_blocked():
-    """HDR HLG (ARIB STD-B67) must be classified as HDR_HLG and hard-blocked."""
+def test_hdr_hlg_native_supported():
+    """HDR HLG (ARIB STD-B67) is classified as HDR_HLG and supported via native HDR pipeline."""
     status = HDRGuard.detect_hdr(
         color_primaries="bt2020",
         color_transfer="arib-std-b67",
@@ -124,13 +126,13 @@ def test_hdr_hlg_blocked():
     )
     assert status.classification == HDRClassification.HDR_HLG
     assert status.is_hdr is True
-    assert status.safe_for_current_pipeline is False
+    assert status.safe_for_current_pipeline is True
     assert status.hdr_type == "HLG"
-    assert HDRGuard.is_hard_blocked(status) is True
+    assert HDRGuard.is_hard_blocked(status) is False
 
 
 def test_dolby_vision_blocked():
-    """Dolby Vision streams must be classified as DOLBY_VISION and hard-blocked."""
+    """Dolby Vision streams are classified as DOLBY_VISION_UNSUPPORTED and hard-blocked."""
     status = HDRGuard.detect_hdr(
         color_primaries="bt2020",
         color_transfer="smpte2084",
@@ -138,7 +140,7 @@ def test_dolby_vision_blocked():
         pixel_format="yuv420p10le",
         side_data_list=[{"side_data_type": "DOVI configuration record"}],
     )
-    assert status.classification == HDRClassification.DOLBY_VISION
+    assert status.classification == HDRClassification.DOLBY_VISION_UNSUPPORTED
     assert status.is_hdr is True
     assert status.safe_for_current_pipeline is False
     assert status.hdr_type == "Dolby Vision"
@@ -159,7 +161,7 @@ def test_sdr_10bit_bt709_classified_separately():
     assert status.safe_for_current_pipeline is True
     assert HDRGuard.is_hard_blocked(status) is False
     assert status.warning_message is not None
-    assert "reduce precision" in status.warning_message or "10-bit to 8-bit" in status.warning_message
+    assert "16-bit precision" in status.warning_message or "10-bit SDR" in status.warning_message
 
 
 def test_sdr_8bit_normal_processing():
@@ -182,11 +184,11 @@ def test_future_color_pipeline_placeholder():
     """ColorPipeline placeholder methods raise NotImplementedError."""
     with pytest.raises(NotImplementedError) as exc1:
         ColorPipeline.convert_hdr_to_sdr("in.mp4", "out.mp4", "HDR_PQ")
-    assert "not yet implemented" in str(exc1.value)
+    assert "NOT implemented" in str(exc1.value) or "not implemented" in str(exc1.value).lower()
 
     with pytest.raises(NotImplementedError) as exc2:
         ColorPipeline.process_hdr_native("in.mp4", "out.mp4", "HDR_PQ")
-    assert "not yet implemented" in str(exc2.value)
+    assert "NOT implemented" in str(exc2.value) or "not implemented" in str(exc2.value).lower()
 
 
 # ==============================================================================
@@ -227,12 +229,27 @@ def synthetic_hdr10_video(tmp_path_factory):
     return p
 
 
-def test_hdr_unconditional_hard_block(synthetic_hdr10_video):
-    """JobManager.start_job MUST raise ValueError for HDR video unconditionally."""
-    meta = VideoService.probe_video(synthetic_hdr10_video, "hdr_test1")
-    assert meta.hdr_status is not None
-    assert meta.hdr_status.is_hdr is True
-    assert meta.hdr_status.safe_for_current_pipeline is False
+def test_dovi_unconditional_hard_block():
+    """JobManager.start_job MUST raise ValueError for Dolby Vision video unconditionally."""
+    meta = VideoMetadata(
+        video_id="dovi_test",
+        filename="dovi.mp4",
+        file_path="/tmp/dovi.mp4",
+        width=1920,
+        height=1080,
+        fps=24.0,
+        duration=1.0,
+        total_frames=24,
+        codec="h264",
+        hdr_status=HDRStatusInfo(
+            is_hdr=True,
+            classification=HDRClassification.DOLBY_VISION_UNSUPPORTED,
+            hdr_type="Dolby Vision",
+            bit_depth=10,
+            safe_for_current_pipeline=False,
+            warning_message="Dolby Vision HDR detected. Dynamic metadata cannot be preserved.",
+        )
+    )
 
     mgr = JobManager()
     settings = ProcessingSettings(
@@ -240,8 +257,6 @@ def test_hdr_unconditional_hard_block(synthetic_hdr10_video):
         object_type="STATIC",
         ai_provider="reverse_alpha",
         is_gemini_watermark=True,
-        export_resolution="original",
-        export_codec="h264",
     )
     mask = MaskGeometry(type="rect", rect=RectSelection(x=10, y=10, width=40, height=40))
 

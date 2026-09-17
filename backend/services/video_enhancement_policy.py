@@ -108,6 +108,38 @@ class VideoEnhancementPolicy:
         )
         reasons.append(f"Encoding with {encoder} (preset: {preset}, CRF: {crf})")
 
+        # Extract source color tags (Phase 30: Do NOT force BT.709 globally!)
+        src_color = media_analysis.video_stream.color if (media_analysis and media_analysis.video_stream) else None
+        c_space = (src_color.color_space if src_color else None) or "bt709"
+        c_prim = (src_color.color_primaries if src_color else None) or "bt709"
+        c_trc = (src_color.color_transfer if src_color else None) or "bt709"
+        c_rng = (src_color.color_range if src_color else None) or "tv"
+
+        hdr_info = media_analysis.hdr_status if media_analysis else None
+        is_hdr_source = (hdr_info and hdr_info.is_hdr) or c_trc in ("smpte2084", "arib-std-b67")
+
+        if is_hdr_source:
+            if c_trc == "arib-std-b67":
+                c_prim = "bt2020"
+                c_trc = "arib-std-b67"
+                c_space = "bt2020nc"
+            else:
+                c_prim = "bt2020"
+                c_trc = "smpte2084"
+                c_space = "bt2020nc"
+
+        # Filter Safety Validation for HDR paths (Phase 15 & 54)
+        if is_hdr_source:
+            if denoise_applied and denoise_filter and not self.caps.is_filter_high_bit_safe("hqdn3d"):
+                denoise_applied = False
+                denoise_filter = None
+                reasons.append("Denoise skipped: selected filter is not verified HDR safe")
+
+            if deblock_applied and deblock_filter and not self.caps.is_filter_high_bit_safe("deblock"):
+                deblock_applied = False
+                deblock_filter = None
+                reasons.append("Deblock skipped: filter is not verified HDR safe")
+
         # 10. Assemble strict Single-Pass Filter Chain
         filter_parts: List[str] = []
         if deblock_applied and deblock_filter:
@@ -151,10 +183,10 @@ class VideoEnhancementPolicy:
             sharpen_filter=sharpen_filter,
             pixel_format=pixel_fmt,
             bit_depth=bit_depth,
-            color_space="bt709",
-            color_primaries="bt709",
-            color_transfer="bt709",
-            color_range="tv",
+            color_space=c_space,
+            color_primaries=c_prim,
+            color_transfer=c_trc,
+            color_range=c_rng,
             video_encoder=encoder,
             encoder_preset=preset,
             crf=crf,

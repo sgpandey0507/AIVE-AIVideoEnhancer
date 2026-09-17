@@ -860,10 +860,34 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* HDR SAFETY ALERT / ACKNOWLEDGEMENT */}
-                {videoMetadata.hdr_status && !videoMetadata.hdr_status.safe_for_current_pipeline && (
-                  !settings.allow_hdr_sdr_processing ? (
-                    <div className="p-4 bg-amber-950/30 border border-amber-500/40 rounded-xl space-y-3">
+                {/* NATIVE HIGH-BIT & HDR PIPELINE UI CARD */}
+                {videoMetadata.hdr_status && (
+                  videoMetadata.hdr_status.safe_for_current_pipeline ? (
+                    <div className="p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-xl space-y-2">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0 mt-0.5">
+                          <CheckCircle2 size={20} />
+                        </div>
+                        <div className="space-y-1 flex-1">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold text-emerald-200">
+                              Native High-Bit / HDR Pipeline Active ({videoMetadata.hdr_status.hdr_type || '10-bit SDR / PQ / HLG'})
+                            </h4>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">
+                              16-bit High Precision (0% AI)
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-emerald-200/80 leading-relaxed">
+                            Processing media in 16-bit uint16 working domain without 8-bit downsampling. Native color characteristics, wide gamut (BT.2020), and transfer curves are 100% preserved.
+                          </p>
+                          <div className="text-[10px] font-mono text-emerald-300/70 pt-0.5">
+                            Bit depth: {videoMetadata.hdr_status.bit_depth}-bit • Transfer: {videoMetadata.hdr_status.transfer || 'bt709'} • Primaries: {videoMetadata.hdr_status.primaries || 'bt709'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-amber-950/30 border border-amber-500/40 rounded-xl space-y-2">
                       <div className="flex items-start gap-3">
                         <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400 shrink-0 mt-0.5">
                           <AlertTriangle size={20} />
@@ -871,58 +895,20 @@ export default function App() {
                         <div className="space-y-1 flex-1">
                           <div className="flex items-center justify-between">
                             <h4 className="text-xs font-bold text-amber-200">
-                              HDR / 10-bit Media Detected ({videoMetadata.hdr_status.hdr_type || 'PQ / HLG / 10-bit'})
+                              {videoMetadata.hdr_status.hdr_type || 'Dolby Vision / HDR10+'} Blocked
                             </h4>
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
-                              Action Required
+                              Metadata Safety Block
                             </span>
                           </div>
                           <p className="text-[11px] text-amber-200/80 leading-relaxed">
-                            The current restoration engine processes frames internally in 8-bit SDR. True native 10-bit HDR mastering is not preserved. Export will be mapped to standard SDR BT.709 color to avoid washed-out colors.
+                            {videoMetadata.hdr_status.warning_message || 'Dynamic HDR formats are blocked to prevent dynamic metadata corruption.'}
                           </p>
                           <div className="text-[10px] font-mono text-amber-300/70 pt-0.5">
                             Bit depth: {videoMetadata.hdr_status.bit_depth}-bit • Transfer: {videoMetadata.hdr_status.transfer || 'Unknown'} • Primaries: {videoMetadata.hdr_status.primaries || 'Unknown'}
                           </div>
                         </div>
                       </div>
-
-                      <div className="flex items-center justify-end gap-2.5 pt-1 border-t border-amber-800/40">
-                        <label className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-semibold border border-slate-700 cursor-pointer transition-all">
-                          <span>Choose SDR Video</span>
-                          <input
-                            type="file"
-                            accept="video/mp4,video/quicktime,video/webm,video/x-matroska"
-                            onChange={(e) => {
-                              if (e.target.files && e.target.files[0]) {
-                                handleFileUpload(e.target.files[0]);
-                              }
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          onClick={() => setSettings({ ...settings, allow_hdr_sdr_processing: true })}
-                          className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold shadow-md shadow-amber-600/30 transition-all cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Check size={13} />
-                          <span>Acknowledge & Process as SDR BT.709</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="px-3.5 py-2 bg-emerald-950/20 border border-emerald-800/30 rounded-xl flex items-center justify-between text-xs text-emerald-300">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
-                        <span>
-                          <strong className="text-emerald-200">SDR Conversion Acknowledged:</strong> Video will be processed in 8-bit pipeline and tagged cleanly as BT.709 SDR.
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => setSettings({ ...settings, allow_hdr_sdr_processing: false })}
-                        className="text-[10px] text-slate-400 hover:text-slate-200 underline"
-                      >
-                        Revoke
-                      </button>
                     </div>
                   )
                 )}

@@ -135,31 +135,26 @@ def cmd_remove(args):
 
     meta = VideoService.probe_video(video_path, "cli_remove_job")
 
-    # HDR Safety Check
-    if meta.hdr_status and not meta.hdr_status.safe_for_current_pipeline:
-        # True HDR: hard block — no bypass
-        print("\n" + "=" * 65)
-        print(" HDR SOURCE DETECTED")
-        print()
-        print(f" Classification: {meta.hdr_status.classification}")
-        print(f" Type:           {meta.hdr_status.hdr_type or 'Unknown HDR'}")
-        print(f" Bit depth:      {meta.hdr_status.bit_depth}-bit")
-        print(f" Transfer:       {meta.hdr_status.transfer or 'unknown'}")
-        print(f" Primaries:      {meta.hdr_status.primaries or 'unknown'}")
-        print()
-        print(" This source uses HDR / high-bit-depth color.")
-        print(" The current watermark-restoration engine operates internally in")
-        print(" 8-bit BGR and cannot safely preserve or convert native HDR footage.")
-        print()
-        print(" For maximum image fidelity, this file cannot currently be processed.")
-        print(" Native HDR support is planned for a future color-managed pipeline.")
-        print("=" * 65 + "\n")
-        sys.exit(1)
-    elif meta.hdr_status and meta.hdr_status.classification == "SDR_HIGH_BIT_DEPTH":
-        # 10-bit BT.709 SDR: allowed with precision-loss disclosure
-        print(f"\n [!] Notice: Source is {meta.hdr_status.bit_depth}-bit SDR (BT.709).")
-        print("     The 8-bit restoration engine will reduce precision to 8-bit.")
-        print("     Banding may be introduced in smooth gradients.\n")
+    # HDR Pipeline Info & Safety Check
+    if meta.hdr_status:
+        if meta.hdr_status.safe_for_current_pipeline:
+            print("\n" + "=" * 65)
+            print(" NATIVE HIGH-BIT / HDR PIPELINE ACTIVE")
+            print(f" Format:         {meta.hdr_status.hdr_type or meta.hdr_status.classification}")
+            print(f" Bit depth:      {meta.hdr_status.bit_depth}-bit")
+            print(f" Color Primaries:{meta.hdr_status.primaries or 'bt709'}")
+            print(f" Transfer:       {meta.hdr_status.transfer or 'bt709'}")
+            print(f" Working Dtype:  uint16 (16-bit high-precision code domain)")
+            print(" Output Codec:   HEVC Main10 (10-bit yuv420p10le)")
+            print("=" * 65 + "\n")
+        else:
+            print("\n" + "=" * 65)
+            print(" HDR SOURCE BLOCKED")
+            print(f" Format:         {meta.hdr_status.hdr_type or meta.hdr_status.classification}")
+            print(f" Bit depth:      {meta.hdr_status.bit_depth}-bit")
+            print(f" Reason:         {meta.hdr_status.warning_message}")
+            print("=" * 65 + "\n")
+            sys.exit(1)
 
     # Detect watermark ROI if not manually specified
     cap = cv2.VideoCapture(str(video_path))

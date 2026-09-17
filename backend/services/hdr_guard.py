@@ -26,16 +26,7 @@ from backend.models.job_models import HDRStatusInfo
 logger = logging.getLogger("hdr_guard")
 
 
-# ---------------------------------------------------------------------------
-# Classification constants (stable string identifiers)
-# ---------------------------------------------------------------------------
-class HDRClassification:
-    SDR_8BIT            = "SDR_8BIT"              # 8-bit BT.709 — fully safe
-    SDR_HIGH_BIT_DEPTH  = "SDR_HIGH_BIT_DEPTH"   # 10-bit BT.709 — safe, precision warning
-    HDR_PQ              = "HDR_PQ"                # SMPTE ST 2084 — BLOCKED
-    HDR_HLG             = "HDR_HLG"               # ARIB STD-B67  — BLOCKED
-    DOLBY_VISION        = "DOLBY_VISION"           # Dolby Vision  — BLOCKED
-    HDR_UNCERTAIN       = "HDR_UNCERTAIN"          # Ambiguous HDR — BLOCKED
+from backend.services.color_pipeline import HDRClassification
 
 
 # Backwards-compatible aliases used by existing tests
@@ -71,177 +62,56 @@ class HDRGuard:
         side_data_list: Optional[list] = None
     ) -> HDRStatusInfo:
         """
-        Analyses video stream colour characteristics and classifies the source.
-
-        Returns HDRStatusInfo with one of:
-          SDR_8BIT            — standard processing path
-          SDR_HIGH_BIT_DEPTH  — 8-bit precision loss disclosed; processing allowed
-          HDR_PQ              — BLOCKED (no tone mapping)
-          HDR_HLG             — BLOCKED (no tone mapping)
-          DOLBY_VISION        — BLOCKED (dynamic HDR metadata)
-          HDR_UNCERTAIN       — BLOCKED (ambiguous high-bit-depth HDR)
-
-        IMPORTANT: 10-bit BT.709 SDR is classified as SDR_HIGH_BIT_DEPTH,
-        NOT as HDR. True HDR requires PQ/HLG transfer or Dolby Vision metadata.
+        Analyses video stream color characteristics using ColorPipeline.
         """
-        prim = (color_primaries or "").lower().strip()
-        trc  = (color_transfer or "").lower().strip()
-        mat  = (matrix_coefficients or "").lower().strip()
-        pix  = (pixel_format or "").lower().strip()
-        depth = int(bit_depth or 8)
+        from backend.services.color_pipeline import ColorPipeline, HDRClassification
 
-        # Normalise bit depth from pixel format string
-        if "p10" in pix or "10le" in pix or "10be" in pix or depth >= 10:
-            depth = max(depth, 10)
-        if "p12" in pix or "12le" in pix or "12be" in pix or depth >= 12:
-            depth = max(depth, 12)
+        color = ColorPipeline.classify_source(
+            color_primaries=color_primaries,
+            color_transfer=color_transfer,
+            matrix_coefficients=matrix_coefficients,
+            bit_depth=bit_depth,
+            pixel_format=pixel_format,
+            side_data_list=side_data_list,
+        )
 
-        # ── Dolby Vision (check side data first — highest priority) ──────────
-        is_dovi = False
-        if side_data_list:
-            for sd in side_data_list:
-                s_str = str(sd)
-                if "DOVI" in s_str or "Dolby Vision" in s_str or "dovi" in s_str.lower():
-                    is_dovi = True
-                    break
+        is_supported = ColorPipeline.is_path_supported(color.classification)
+        is_hdr = color.classification in (
+            HDRClassification.HDR10_PQ,
+            HDRClassification.HDR_HLG,
+            HDRClassification.DOLBY_VISION_UNSUPPORTED,
+            HDRClassification.HDR10_PLUS_UNSUPPORTED,
+            HDRClassification.HDR_UNCERTAIN,
+        )
 
-        if is_dovi:
-            return HDRStatusInfo(
-                is_hdr=True,
-                classification=HDRClassification.DOLBY_VISION,
-                hdr_type="Dolby Vision",
-                bit_depth=depth,
-                primaries=prim or "bt2020",
-                transfer=trc or "smpte2084",
-                matrix=mat or "bt2020nc",
-                safe_for_current_pipeline=False,
-                warning_message=(
-                    "Dolby Vision HDR detected. Native HDR processing is not implemented. "
-                    "No dynamic HDR metadata can be preserved. "
-                    "This source cannot be processed by the current pipeline."
-                )
-            )
+        warning_msg = None
+        if color.classification == HDRClassification.DOLBY_VISION_UNSUPPORTED:
+            warning_msg = "Dolby Vision HDR detected. Dynamic metadata cannot be preserved. Processing is blocked."
+        elif color.classification == HDRClassification.HDR10_PLUS_UNSUPPORTED:
+            warning_msg = "HDR10+ detected. Dynamic metadata cannot be preserved. Processing is blocked."
+        elif color.classification == HDRClassification.HDR_UNCERTAIN:
+            warning_msg = "High-bit depth / wide-gamut media with ambiguous transfer tags detected. Processing is blocked."
+        elif color.classification == HDRClassification.SDR_HIGH_BIT_DEPTH:
+            warning_msg = f"Source is {color.bit_depth}-bit SDR (BT.709). Processed with 16-bit precision pipeline."
+        elif is_hdr and not is_supported:
+            warning_msg = f"{color.hdr_type or 'HDR'} source detected. Native HDR pipeline is disabled."
 
-        # ── Classify transfer characteristics ────────────────────────────────
-        is_pq  = trc in ("smpte2084", "pq", "smpte st 2084")
-        is_hlg = trc in ("arib-std-b67", "hlg", "arib_std_b67")
-        is_bt2020_primaries = prim in ("bt2020", "bt2020nc", "bt2020c")
-        is_bt2020_matrix    = mat  in ("bt2020nc", "bt2020c")
-        is_bt709_transfer   = trc  in ("bt709", "bt470bg", "smpte170m", "smpte240m", "gamma22", "gamma28", "iec61966-2-1", "")
-
-        # ── PQ / HDR10 ───────────────────────────────────────────────────────
-        if is_pq:
-            return HDRStatusInfo(
-                is_hdr=True,
-                classification=HDRClassification.HDR_PQ,
-                hdr_type="PQ",
-                bit_depth=depth,
-                primaries=prim or "bt2020",
-                transfer="smpte2084",
-                matrix=mat or "bt2020nc",
-                safe_for_current_pipeline=False,
-                warning_message=(
-                    f"PQ / HDR10 source detected ({depth}-bit SMPTE ST 2084). "
-                    "The current watermark-restoration engine operates internally in 8-bit BGR "
-                    "and cannot perform PQ decoding, BT.2020 gamut conversion, "
-                    "or HDR tone mapping. This source cannot be processed."
-                )
-            )
-
-        # ── HLG ──────────────────────────────────────────────────────────────
-        if is_hlg:
-            return HDRStatusInfo(
-                is_hdr=True,
-                classification=HDRClassification.HDR_HLG,
-                hdr_type="HLG",
-                bit_depth=depth,
-                primaries=prim or "bt2020",
-                transfer="arib-std-b67",
-                matrix=mat or "bt2020nc",
-                safe_for_current_pipeline=False,
-                warning_message=(
-                    f"HLG (Hybrid Log-Gamma) source detected ({depth}-bit ARIB STD-B67). "
-                    "The current pipeline cannot perform HLG decoding or scene-referred "
-                    "tone mapping. This source cannot be processed."
-                )
-            )
-
-        # ── High bit depth with BT.2020 gamut (ambiguous HDR) ────────────────
-        if (depth > 8 or is_bt2020_primaries or is_bt2020_matrix) and not is_bt709_transfer:
-            if not trc or trc in ("unknown", "unspecified", "reserved", "none"):
-                # No transfer tag — could be HDR mastered without proper tags
-                return HDRStatusInfo(
-                    is_hdr=True,
-                    classification=HDRClassification.HDR_UNCERTAIN,
-                    hdr_type="UNKNOWN_HDR",
-                    bit_depth=depth,
-                    primaries=prim or "bt2020",
-                    transfer=trc or "unknown",
-                    matrix=mat or "unknown",
-                    safe_for_current_pipeline=False,
-                    warning_message=(
-                        f"Wide-gamut or {depth}-bit media detected with missing/incomplete "
-                        "HDR transfer tags. Cannot determine safe processing path. "
-                        "This source is blocked to prevent colour damage."
-                    )
-                )
-            else:
-                # Has a non-BT.709 transfer — treat as generic HDR
-                return HDRStatusInfo(
-                    is_hdr=True,
-                    classification=HDRClassification.HDR_UNCERTAIN,
-                    hdr_type="HDR",
-                    bit_depth=depth,
-                    primaries=prim,
-                    transfer=trc,
-                    matrix=mat,
-                    safe_for_current_pipeline=False,
-                    warning_message=(
-                        f"High bit depth ({depth}-bit) / BT.2020 media with transfer '{trc}' detected. "
-                        "Native HDR fidelity cannot be preserved in the 8-bit restoration path. "
-                        "This source cannot be processed."
-                    )
-                )
-
-        # ── High-bit-depth SDR (10/12-bit BT.709) ────────────────────────────
-        # Key distinction: BT.709 transfer + BT.709 primaries at >8-bit = SDR_HIGH_BIT_DEPTH
-        # This is NOT HDR. Processing is allowed with a precision-loss disclosure.
-        if depth > 8:
-            return HDRStatusInfo(
-                is_hdr=False,
-                classification=HDRClassification.SDR_HIGH_BIT_DEPTH,
-                hdr_type=None,
-                bit_depth=depth,
-                primaries=prim or "bt709",
-                transfer=trc or "bt709",
-                matrix=mat or "bt709",
-                safe_for_current_pipeline=True,
-                warning_message=(
-                    f"Source is {depth}-bit SDR (BT.709). The 8-bit restoration engine will "
-                    f"reduce precision from {depth}-bit to 8-bit. Banding may be introduced "
-                    "in smooth gradients. For maximum fidelity, use a 8-bit SDR source."
-                )
-            )
-
-        # ── Standard 8-bit SDR ────────────────────────────────────────────────
         return HDRStatusInfo(
-            is_hdr=False,
-            classification=HDRClassification.SDR_8BIT,
-            hdr_type=None,
-            bit_depth=8,
-            primaries=prim or "bt709",
-            transfer=trc or "bt709",
-            matrix=mat or "bt709",
-            safe_for_current_pipeline=True,
-            warning_message=None
+            is_hdr=is_hdr,
+            classification=color.classification,
+            hdr_type=color.hdr_type,
+            bit_depth=color.bit_depth,
+            primaries=color.color_primaries,
+            transfer=color.color_transfer,
+            matrix=color.color_space,
+            safe_for_current_pipeline=is_supported,
+            warning_message=warning_msg,
         )
 
     @staticmethod
     def is_hard_blocked(hdr_status: Optional[HDRStatusInfo]) -> bool:
         """
         Returns True if the source must be unconditionally blocked.
-        SDR_HIGH_BIT_DEPTH is NOT blocked — it only carries a warning.
-        There is no bypass mechanism for true HDR sources.
         """
         if hdr_status is None:
             return False
@@ -251,7 +121,6 @@ class HDRGuard:
     def build_block_error(hdr_status: HDRStatusInfo) -> dict:
         """
         Builds the structured API error dict for a blocked HDR source.
-        Code is always HDR_PROCESSING_UNSUPPORTED — no acknowledgement path.
         """
         return {
             "code": ERROR_CODE_HDR_BLOCKED,
@@ -260,59 +129,16 @@ class HDRGuard:
             "bit_depth": hdr_status.bit_depth,
             "message": (
                 "HDR SOURCE DETECTED\n\n"
-                f"This source uses HDR / high-bit-depth color ({hdr_status.hdr_type or hdr_status.classification}).\n\n"
-                "The current watermark-restoration engine operates internally in 8-bit BGR "
-                "and cannot safely preserve or convert native HDR footage.\n\n"
-                "For maximum image fidelity, this file cannot currently be processed.\n"
-                "Native HDR support is planned for a future color-managed pipeline."
+                f"This source uses unsupported HDR format ({hdr_status.hdr_type or hdr_status.classification}).\n\n"
+                "Dolby Vision, HDR10+, and ambiguous HDR sources are currently blocked "
+                "to prevent dynamic metadata loss or color damage."
             ),
             "warning": hdr_status.warning_message,
             "hdr_info": hdr_status.model_dump(),
         }
 
 
-# Future HDR pipeline interface — NOT YET IMPLEMENTED
-class ColorPipeline:
-    """
-    Reserved interface for future deterministic HDR → SDR colour conversion.
-    Currently unsupported. Do NOT add approximation implementations.
-    """
-
-    @staticmethod
-    def convert_hdr_to_sdr(
-        input_path: str,
-        output_path: str,
-        hdr_classification: str,
-    ) -> None:
-        """
-        Future: Perform colour-managed HDR → SDR conversion including:
-          - PQ / HLG transfer decode
-          - BT.2020 → BT.709 gamut conversion
-          - Scene-referred tone mapping
-          - BT.709 transfer encode
-        Current state: NOT IMPLEMENTED.
-        """
-        raise NotImplementedError(
-            "HDR → SDR colour-managed conversion is not yet implemented. "
-            f"Source classification: {hdr_classification}. "
-            "This placeholder is intentional — see ColorPipeline.convert_hdr_to_sdr()."
-        )
-
-    @staticmethod
-    def process_hdr_native(
-        input_path: str,
-        output_path: str,
-        hdr_classification: str,
-    ) -> None:
-        """
-        Future: Process HDR footage natively without converting to SDR.
-        Current state: NOT IMPLEMENTED.
-        """
-        raise NotImplementedError(
-            "Native HDR processing is not yet implemented. "
-            f"Source classification: {hdr_classification}."
-        )
-
+from backend.services.color_pipeline import ColorPipeline
 
 # Module-level alias for convenient importing (backward compat)
 detect_hdr = HDRGuard.detect_hdr

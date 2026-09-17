@@ -517,6 +517,104 @@ class JobManager:
             manifest.progress.message = "Removing watermark with Reverse Alpha Blending..."
             self.save_manifest(manifest)
 
+            # Inspect color characteristics and high-bit path
+            from backend.services.color_pipeline import ColorPipeline, HDRClassification
+            from backend.services.high_bit_frame_pipeline import HighBitDepthFramePipeline
+
+            src_color = video_metadata.color
+            color_info = ColorPipeline.classify_source(
+                color_primaries=src_color.color_primaries if src_color else None,
+                color_transfer=src_color.color_transfer if src_color else None,
+                matrix_coefficients=src_color.matrix_coefficients if src_color else None,
+                bit_depth=src_color.bit_depth if src_color else 8,
+                pixel_format=video_metadata.pixel_format,
+            )
+
+            # Route High-Bit Depth (10-bit SDR, HDR10 PQ, HLG) through HighBitDepthFramePipeline
+            if ColorPipeline.is_high_bit_path(color_info.classification):
+                logger.info(f"Routing job {job_id} through HighBitDepthFramePipeline ({color_info.classification})")
+                w, h = video_metadata.width, video_metadata.height
+                fps = video_metadata.fps or 30.0
+
+                # Resolve plan if missing
+                plan = manifest.enhancement_plan
+                if plan is None:
+                    from backend.services.video_enhancement_policy import video_enhancement_policy
+                    qa = manifest.quality_analysis or video_metadata.quality_analysis
+                    if qa is not None:
+                        plan = video_enhancement_policy.resolve_enhancement_plan(
+                            analysis=qa, settings=settings, media_analysis=video_metadata.media_analysis,
+                            source_width=w, source_height=h, source_fps=fps, audio_status=manifest.audio_status
+                        )
+                        manifest.enhancement_plan = plan
+
+                rect = geometry.rect or RectSelection(x=0, y=0, width=100, height=100)
+                mask_roi = (int(rect.x), int(rect.y), int(rect.width), int(rect.height))
+
+                # Get alpha map & logo in float32
+                prof = settings.reverse_alpha_profile or "auto"
+                alpha_map = reverse_alpha_remover.get_alpha_map(mask_roi[2], mask_roi[3], profile=prof)
+                logo_template = np.ones((mask_roi[3], mask_roi[2]), dtype=np.float32)
+
+                encoder = plan.video_encoder if plan else "libx265"
+                pix_fmt = plan.pixel_format if plan else "yuv420p10le"
+                target_res = (plan.target_width, plan.target_height) if plan else (w, h)
+                vf_chain = plan.full_vf_filter if plan else None
+
+                def _prog(curr, tot):
+                    manifest.progress.current_frame = curr
+                    manifest.progress.total_frames = tot
+                    manifest.progress.percentage = int(curr / max(1, tot) * 100)
+                    manifest.progress.frames_reverse_alpha = curr
+                    self.save_manifest(manifest)
+
+                HighBitDepthFramePipeline.process_high_bit_video_stream(
+                    input_path=input_path,
+                    output_path=temp_video,
+                    mask_roi=mask_roi,
+                    alpha_map=alpha_map,
+                    logo_template=logo_template,
+                    color_info=color_info,
+                    video_encoder=encoder,
+                    pixel_format=pix_fmt,
+                    target_resolution=target_res,
+                    filter_chain_str=vf_chain,
+                    alpha_gain=settings.reverse_alpha_gain or 1.0,
+                    progress_callback=_prog,
+                )
+
+                # Remux audio
+                first_audio = video_metadata.audio_streams[0] if video_metadata.audio_streams else None
+                if first_audio:
+                    audio_pol = AudioExportPolicy.resolve_audio_export_policy(
+                        input_audio_codec=first_audio.codec_name,
+                        output_container="mp4",
+                        channels=first_audio.channels if first_audio.channels else 2,
+                        sample_rate=first_audio.sample_rate if first_audio.sample_rate else 48000
+                    )
+                    remux_cmd = [
+                        FFMPEG_PATH, "-y",
+                        "-i", str(temp_video),
+                        "-i", str(input_path),
+                        "-map", "0:v:0",
+                        "-map", "1:a:0?",
+                        "-c:v", "copy",
+                    ]
+                    remux_cmd.extend(audio_pol.ffmpeg_args)
+                    remux_cmd.extend(["-avoid_negative_ts", "make_zero", "-shortest", str(final_output)])
+                    await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    if temp_video.exists():
+                        shutil.move(str(temp_video), str(final_output))
+
+                manifest.status = "completed"
+                manifest.progress.stage = "completed"
+                manifest.progress.percentage = 100
+                manifest.progress.message = f"Watermark removed cleanly ({color_info.classification} 16-bit pipeline)!"
+                manifest.output_path = str(final_output)
+                self.save_manifest(manifest)
+                return
+
             cap = cv2.VideoCapture(str(input_path))
             if not cap.isOpened():
                 raise RuntimeError("Failed to open video stream.")

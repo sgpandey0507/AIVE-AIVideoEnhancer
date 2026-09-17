@@ -179,4 +179,42 @@ class ExportService:
         if not output_path.exists() or output_path.stat().st_size == 0:
             raise RuntimeError("Export failed: Output file not created or empty")
 
+        # Phase 62: Post-export validation
+        ExportService.validate_export_output(output_path, metadata)
+
         return output_path
+
+    @staticmethod
+    def validate_export_output(output_path: Path, metadata: VideoMetadata) -> None:
+        """
+        Phase 62 Output Validation:
+        Every exported file is probed after completion.
+        Validates resolution, codec, pixel format, bit depth, and color metadata tags.
+        Raises ValueError if output violates expected parameters.
+        """
+        if not output_path.exists() or output_path.stat().st_size == 0:
+            raise ValueError(f"Export validation failed: File {output_path} does not exist or is empty.")
+
+        from backend.services.video_service import VideoService
+        out_meta = VideoService.probe_video(output_path, "export_validation")
+
+        # Validate basic parameters
+        if out_meta.duration is not None and out_meta.duration <= 0:
+            raise ValueError(f"Export validation failed: Output duration is 0.")
+
+        # Validate HDR / High-bit depth parameters if source was HDR
+        if metadata.hdr_status and metadata.hdr_status.is_hdr and metadata.hdr_status.safe_for_current_pipeline:
+            # Native HDR output validation
+            if out_meta.hdr_status and not out_meta.hdr_status.is_hdr:
+                raise ValueError("Export validation failed: Source was HDR, but output is NOT HDR.")
+
+            if out_meta.color and out_meta.color.bit_depth < 10:
+                raise ValueError(f"Export validation failed: HDR output bit depth is {out_meta.color.bit_depth}-bit, expected >= 10-bit.")
+
+            if out_meta.color and metadata.color:
+                if metadata.color.color_transfer and out_meta.color.color_transfer != metadata.color.color_transfer:
+                    logger.warning(
+                        f"Export validation notice: Source transfer '{metadata.color.color_transfer}' vs Output '{out_meta.color.color_transfer}'"
+                    )
+
+        logger.info(f"Export validation PASSED for {output_path.name}")

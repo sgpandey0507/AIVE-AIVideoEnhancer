@@ -188,22 +188,36 @@ class QualityPresetEngine:
                     "-pix_fmt", "yuv420p"
                 ])
 
-        # Color Metadata Retention with HDR-to-SDR Tagging Safety
+        # Color Metadata Retention for Native SDR and Native HDR (Phase 30: Preserve valid source tags!)
         if color_metadata:
             is_source_hdr = (
                 color_metadata.color_transfer in ["smpte2084", "arib-std-b67", "pq", "hlg"] or
-                color_metadata.color_primaries in ["bt2020", "bt2020nc", "bt2020c"] or
-                color_metadata.bit_depth > 8
+                color_metadata.color_primaries in ["bt2020", "bt2020nc", "bt2020c"]
             )
 
             if is_source_hdr:
-                # 8-bit SDR-compatible output: tag explicitly as BT.709 SDR to prevent false HDR tagging and washed out render
+                # Preserve native HDR color tags (BT.2020 / PQ / HLG)
+                prim = color_metadata.color_primaries or "bt2020"
+                trc = color_metadata.color_transfer or "smpte2084"
+                mat = color_metadata.matrix_coefficients or color_metadata.color_space or "bt2020nc"
+
                 args.extend([
-                    "-color_primaries", "bt709",
-                    "-color_trc", "bt709",
-                    "-colorspace", "bt709",
-                    "-color_range", "tv"
+                    "-color_primaries", prim,
+                    "-color_trc", trc,
+                    "-colorspace", mat,
                 ])
+                if color_metadata.color_range:
+                    args.extend(["-color_range", str(color_metadata.color_range)])
+
+                # Pass x265 static HDR parameters for libx265
+                if resolved_codec == "libx265":
+                    from backend.services.color_pipeline import ColorPipeline, ColorCharacteristics
+                    c_info = ColorPipeline.classify_source(
+                        color_primaries=prim, color_transfer=trc, matrix_coefficients=mat, bit_depth=10
+                    )
+                    x265_hdr = ColorPipeline.build_x265_hdr_params(c_info)
+                    if x265_hdr:
+                        args.extend(x265_hdr)
             else:
                 # SDR sources: preserve original color tags
                 if color_metadata.color_primaries:
@@ -216,5 +230,3 @@ class QualityPresetEngine:
                     args.extend(["-color_range", "pc" if color_metadata.color_range == "pc" else "tv"])
 
         return args, resolved_codec
-
-

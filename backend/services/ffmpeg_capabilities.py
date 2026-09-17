@@ -122,6 +122,32 @@ class FFmpegCapabilities:
         return "swscale"
 
     @classmethod
+    def is_filter_high_bit_safe(cls, filter_name: str) -> bool:
+        """
+        Checks if a filter is verified safe for high bit depth (>=10-bit) processing.
+        Filters that internally quantize or downsample to 8-bit are marked UNSAFE.
+        """
+        f = filter_name.lower().strip()
+        # High-bit safe filters:
+        # scale, format, colorspace, cas, deband, unsharp, deblock, tonemap
+        # hqdn3d is unsafe for high-bit as it downsamples internal precision to 8-bit
+        unsafe_filters = {"hqdn3d", "gradfun", "pp"}
+        if f in unsafe_filters:
+            return False
+        return cls.has_filter(f)
+
+    @classmethod
+    def is_filter_hdr_safe(cls, filter_name: str) -> bool:
+        """
+        Checks if a filter is verified safe for native HDR10 / HLG processing.
+        HDR filters must preserve PQ/HLG transfer and BT.2020 wide gamut without clipping.
+        """
+        f = filter_name.lower().strip()
+        # HDR safe filters: format, scale (with 10/16-bit params), colorspace, cas, deband
+        safe_hdr_filters = {"scale", "format", "colorspace", "cas", "deband", "zscale"}
+        return f in safe_hdr_filters and cls.has_filter(f)
+
+    @classmethod
     def get_capability_report(cls) -> Dict[str, Any]:
         filters = cls.get_supported_filters()
         encoders = cls.get_supported_encoders()
@@ -136,6 +162,13 @@ class FFmpegCapabilities:
                 "nlmeans": "nlmeans" in filters,
                 "bilateral": "bilateral" in filters,
                 "zscale": "zscale" in filters,
+            },
+            "high_bit_safe": {
+                "scale": cls.is_filter_high_bit_safe("scale"),
+                "cas": cls.is_filter_high_bit_safe("cas"),
+                "deband": cls.is_filter_high_bit_safe("deband"),
+                "unsharp": cls.is_filter_high_bit_safe("unsharp"),
+                "hqdn3d": cls.is_filter_high_bit_safe("hqdn3d"),
             },
             "encoders": {
                 "libx264": "libx264" in encoders,
