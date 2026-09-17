@@ -523,13 +523,13 @@ class SDRToHDRToneMapper:
         style_norm = style.lower().strip()
         if style_norm == "bright":
             diffuse_white_nits = 245.0
-            midtone_gamma = 0.92
+            midtone_gamma = 1.00
         elif style_norm == "cinema":
             diffuse_white_nits = 160.0
             midtone_gamma = 1.02
         else:  # "natural"
             diffuse_white_nits = 210.0
-            midtone_gamma = 0.94
+            midtone_gamma = 1.00
 
         target_peak = float(target_peak_nits)
 
