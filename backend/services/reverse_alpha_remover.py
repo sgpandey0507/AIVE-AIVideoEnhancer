@@ -303,9 +303,9 @@ class ReverseAlphaRemover:
         best_gain = 1.0
         min_abs_proj = float("inf")
 
-        # Test fine grid of gains
-        for gain in np.linspace(0.70, 1.85, 24):
-            reconstructed = self.apply_reverse_alpha(crop, alpha, alpha_gain=float(gain))
+        # Test fine grid of gains from 0.20 (20%) to 1.80 (180%)
+        for gain in np.linspace(0.20, 1.80, 33):
+            reconstructed = self.apply_reverse_alpha(crop, alpha, alpha_gain=float(gain), apply_polish=False)
             gray_res = cv2.cvtColor(reconstructed, cv2.COLOR_BGR2GRAY).astype(np.float32)
             r_gx = cv2.Sobel(gray_res, cv2.CV_32F, 1, 0, ksize=3)
             r_gy = cv2.Sobel(gray_res, cv2.CV_32F, 0, 1, ksize=3)
@@ -322,10 +322,11 @@ class ReverseAlphaRemover:
         crop: np.ndarray,
         alpha_map: np.ndarray,
         alpha_gain: float = 1.0,
-        logo_value: float = LOGO_VALUE
+        logo_value: float = LOGO_VALUE,
+        apply_polish: bool = True
     ) -> np.ndarray:
         """
-        Exact Reverse Alpha Blending mathematical formula:
+        Exact Reverse Alpha Blending mathematical formula with Bilateral Footprint Polish:
         signalAlpha = max(0, |alpha| - ALPHA_NOISE_FLOOR) * alpha_gain
         if signalAlpha >= ALPHA_THRESHOLD:
             original = (watermarked - alpha * logo_value) / (1 - alpha)
@@ -347,7 +348,19 @@ class ReverseAlphaRemover:
             val = (crop[:, :, c].astype(np.float32) - effective_alpha * logo_value) / denom
             result[:, :, c] = np.where(mask, np.clip(np.round(val), 0, 255), crop[:, :, c])
 
-        return result.astype(np.uint8)
+        res_uint8 = result.astype(np.uint8)
+
+        # Apply Bilateral Footprint Polish to clean codec ringing & compression artifacts (GargantuaX Canvas Footprint Polish)
+        if apply_polish and np.any(mask):
+            smoothed = cv2.bilateralFilter(res_uint8, d=5, sigmaColor=32, sigmaSpace=5)
+            footprint_weight = np.clip(alpha_mag * alpha_gain * 1.5, 0.0, 0.65)[:, :, None]
+            polished = np.clip(
+                res_uint8.astype(np.float32) * (1.0 - footprint_weight) + smoothed.astype(np.float32) * footprint_weight,
+                0, 255
+            ).round().astype(np.uint8)
+            return polished
+
+        return res_uint8
 
     def remove_watermark_from_frame(
         self,

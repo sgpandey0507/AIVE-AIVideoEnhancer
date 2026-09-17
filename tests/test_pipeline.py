@@ -268,12 +268,15 @@ def test_reverse_alpha_blending_mathematical_precision():
     watermarked = original_crop.astype(np.float32) * (1.0 - alpha_map[:, :, None]) + 255.0 * alpha_map[:, :, None]
     watermarked = np.clip(watermarked, 0, 255).astype(np.uint8)
 
-    # Apply reverse alpha
-    restored = reverse_alpha_remover.apply_reverse_alpha(watermarked, alpha_map, alpha_gain=1.0)
+    # Apply reverse alpha exact math
+    restored_exact = reverse_alpha_remover.apply_reverse_alpha(watermarked, alpha_map, alpha_gain=1.0, apply_polish=False)
+    mse_exact = np.mean((original_crop.astype(np.float32) - restored_exact.astype(np.float32)) ** 2)
+    assert mse_exact < 1.0  # Lossless / sub-pixel mathematical accuracy!
 
-    # Compute reconstruction error
-    mse = np.mean((original_crop.astype(np.float32) - restored.astype(np.float32)) ** 2)
-    assert mse < 1.0  # Lossless / sub-pixel accuracy!
+    # Apply reverse alpha with bilateral footprint polish
+    restored_polished = reverse_alpha_remover.apply_reverse_alpha(watermarked, alpha_map, alpha_gain=1.0, apply_polish=True)
+    mse_polished = np.mean((original_crop.astype(np.float32) - restored_polished.astype(np.float32)) ** 2)
+    assert mse_polished < 4.0
 
 def test_gemini_watermark_auto_detection():
     """

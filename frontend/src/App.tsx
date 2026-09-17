@@ -832,8 +832,8 @@ export default function App() {
                       <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-sm">
                         <input
                           type="range"
-                          min="0.6"
-                          max="2.0"
+                          min="0.20"
+                          max="1.80"
                           step="0.05"
                           value={settings.reverse_alpha_gain || 1.0}
                           onChange={(e) => {
@@ -851,7 +851,7 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {[1.0, 1.15, 1.25, 1.4].map((preset) => (
+                        {[0.35, 0.45, 0.55, 0.70, 0.85, 1.0].map((preset) => (
                           <button
                             key={preset}
                             onClick={() => {
