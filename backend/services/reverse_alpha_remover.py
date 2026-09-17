@@ -7,8 +7,8 @@ import numpy as np
 
 logger = logging.getLogger("reverse_alpha_remover")
 
-ALPHA_NOISE_FLOOR = 3.0 / 255.0  # 0.0117
-ALPHA_THRESHOLD = 0.002
+ALPHA_NOISE_FLOOR = 1.0 / 255.0  # 0.0039 - low floor preserves full edge anti-aliasing
+ALPHA_THRESHOLD = 0.0005
 MAX_ALPHA = 0.99
 LOGO_VALUE = 255.0
 
@@ -20,14 +20,16 @@ class ReverseAlphaRemover:
         self._load_all_templates()
 
     def _load_all_templates(self):
-        """Loads all base alpha templates (48, 96, 96-v2, 36, Veo text) from assets."""
+        """Loads all base alpha templates (96, 48, 36, 96-20260520, star, Veo text) from assets."""
         assets_dir = Path(__file__).parent.parent / "assets"
 
         template_files = {
-            "48": "bg_48.npy",
             "96": "bg_96.npy",
             "96-20260520": "bg_96_20260520.npy",
+            "48": "bg_48.npy",
             "36": "bg_36.npy",
+            "gemini_star_alpha_96": "gemini_star_alpha_96.npy",
+            "gemini_logo_alpha": "gemini_logo_alpha.npy",
             "veo_text_23x10": "veo_text_23x10.npy",
             "veo_text_68x30": "veo_text_68x30.npy",
             "veo_text_99x43": "veo_text_99x43.npy",
@@ -42,8 +44,8 @@ class ReverseAlphaRemover:
                 except Exception as e:
                     logger.warning(f"Failed to load {fname}: {e}")
 
-        # Fallback for 96 if missing
-        if "96" not in self._templates and "96-20260520" not in self._templates:
+        # Ensure fallback for 96 if missing
+        if "96" not in self._templates:
             size = 96
             center = (size - 1) / 2.0
             r = center * 0.95
@@ -72,11 +74,12 @@ class ReverseAlphaRemover:
         elif width <= 56:
             base = self._templates.get("48", self._templates.get("96"))
         else:
-            base = self._templates.get("96-20260520", self._templates.get("96"))
+            # Default to standard bg_96 (0.5098 max alpha)
+            base = self._templates.get("96", self._templates.get("96-20260520"))
 
         if base is None:
             # Synthetic fallback
-            base = np.ones((height, width), dtype=np.float32) * 0.5
+            base = np.ones((height, width), dtype=np.float32) * 0.51
 
         if base.shape[0] == height and base.shape[1] == width:
             return base.copy()
@@ -86,35 +89,48 @@ class ReverseAlphaRemover:
     def resolve_video_candidates(self, width: int, height: int) -> List[Dict[str, Any]]:
         """
         Projects reference Gemini / Veo video watermark candidate positions and sizes
-        for the given video resolution using the GargantuaX catalog.
+        for the given video resolution using the comprehensive catalog.
         """
         cands = []
         scale = min(width / 1920.0, height / 1080.0)
 
         # Standard 16:9 1080p reference
         ref_candidates = [
-            {'id': 'veo-1080p-standard', 'size': int(round(72 * scale)), 'mr': int(round(108 * scale)), 'mb': int(round(108 * scale)), 'profile': '96-20260520'},
-            {'id': 'veo-1080p-inset', 'size': int(round(72 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96-20260520'}
+            {'id': 'veo-1080p-standard-96', 'size': int(round(72 * scale)), 'mr': int(round(108 * scale)), 'mb': int(round(108 * scale)), 'profile': '96'},
+            {'id': 'veo-1080p-standard-v2', 'size': int(round(72 * scale)), 'mr': int(round(108 * scale)), 'mb': int(round(108 * scale)), 'profile': '96-20260520'},
+            {'id': 'veo-1080p-inset-96', 'size': int(round(72 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96'},
+            {'id': 'veo-1080p-inset-v2', 'size': int(round(72 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96-20260520'},
+            {'id': 'veo-1080p-large-96', 'size': int(round(96 * scale)), 'mr': int(round(96 * scale)), 'mb': int(round(96 * scale)), 'profile': '96'},
+            {'id': 'veo-1080p-large-inset-96', 'size': int(round(96 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96'},
+            {'id': 'veo-1080p-compact-48', 'size': int(round(48 * scale)), 'mr': int(round(72 * scale)), 'mb': int(round(72 * scale)), 'profile': '48'},
         ]
 
         if width == 1280 and height == 720:
             cands.extend([
-                {'id': 'veo-720p-3-inset', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '48'},
-                {'id': 'veo-720p-1-standard', 'size': 48, 'mr': 72, 'mb': 72, 'profile': '48'},
-                {'id': 'veo-720p-2-compact', 'size': 44, 'mr': 29, 'mb': 40, 'profile': '48'},
+                {'id': 'veo-720p-3-inset-48', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '48'},
+                {'id': 'veo-720p-1-standard-48', 'size': 48, 'mr': 72, 'mb': 72, 'profile': '48'},
+                {'id': 'veo-720p-2-compact-48', 'size': 44, 'mr': 29, 'mb': 40, 'profile': '48'},
+                {'id': 'veo-720p-3-inset-96', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '96'},
+                {'id': 'veo-720p-1-standard-96', 'size': 48, 'mr': 72, 'mb': 72, 'profile': '96'},
+                {'id': 'veo-720p-large-72', 'size': 72, 'mr': 72, 'mb': 72, 'profile': '96'},
             ])
         elif width == 720 and height == 1280:
             cands.extend([
                 {'id': 'veo-720x1280-portrait-relocated-48', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '48'},
                 {'id': 'veo-720x1280-portrait-48', 'size': 48, 'mr': 72, 'mb': 72, 'profile': '48'},
+                {'id': 'veo-720x1280-portrait-relocated-96', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '96'},
                 {'id': 'veo-720x1280-animated-compact-24', 'size': 24, 'mr': 48, 'mb': 48, 'profile': '36'},
                 {'id': 'veo-720x1280-vertical-inset', 'size': 35, 'mr': 102, 'mb': 96, 'profile': '36'},
                 {'id': 'veo-720x1280-compact-44', 'size': 44, 'mr': 29, 'mb': 40, 'profile': '48'},
             ])
         elif width == 1080 and height == 1920:
             cands.extend([
-                {'id': 'veo-1080x1920-portrait-72', 'size': 72, 'mr': 108, 'mb': 108, 'profile': '96-20260520'},
-                {'id': 'veo-1080x1920-portrait-relocated-72', 'size': 72, 'mr': 144, 'mb': 144, 'profile': '96-20260520'},
+                {'id': 'veo-1080x1920-portrait-72-96', 'size': 72, 'mr': 108, 'mb': 108, 'profile': '96'},
+                {'id': 'veo-1080x1920-portrait-72-v2', 'size': 72, 'mr': 108, 'mb': 108, 'profile': '96-20260520'},
+                {'id': 'veo-1080x1920-portrait-relocated-72-96', 'size': 72, 'mr': 144, 'mb': 144, 'profile': '96'},
+                {'id': 'veo-1080x1920-portrait-relocated-72-v2', 'size': 72, 'mr': 144, 'mb': 144, 'profile': '96-20260520'},
+                {'id': 'veo-1080x1920-portrait-96', 'size': 96, 'mr': 96, 'mb': 96, 'profile': '96'},
+                {'id': 'veo-1080x1920-portrait-96-inset', 'size': 96, 'mr': 144, 'mb': 144, 'profile': '96'},
             ])
         else:
             cands.extend(ref_candidates)
@@ -140,11 +156,11 @@ class ReverseAlphaRemover:
     def detect_watermark(
         self,
         image: np.ndarray,
-        min_confidence: float = 0.22
+        min_confidence: float = 0.20
     ) -> Optional[Dict[str, Any]]:
         """
         Auto-detects Gemini star or Veo watermark by scanning catalog geometry candidates
-        and running high-speed normalized cross correlation (NCC).
+        and running high-speed normalized cross correlation (NCC) and gradient matching.
         """
         h, w = image.shape[:2]
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
@@ -175,8 +191,25 @@ class ReverseAlphaRemover:
             denom = np.sqrt(np.sum(c_dev**2) * np.sum(a_dev**2)) + 1e-7
             ncc = float(num / denom)
 
-            if ncc > best_score:
-                best_score = ncc
+            # Gradient correlation check
+            c_gx = cv2.Sobel(crop, cv2.CV_32F, 1, 0, ksize=3)
+            c_gy = cv2.Sobel(crop, cv2.CV_32F, 0, 1, ksize=3)
+            c_grad = cv2.magnitude(c_gx, c_gy)
+
+            a_gx = cv2.Sobel(alpha_templ, cv2.CV_32F, 1, 0, ksize=3)
+            a_gy = cv2.Sobel(alpha_templ, cv2.CV_32F, 0, 1, ksize=3)
+            a_grad = cv2.magnitude(a_gx, a_gy)
+
+            cg_dev = c_grad - np.mean(c_grad)
+            ag_dev = a_grad - np.mean(a_grad)
+            g_num = np.sum(cg_dev * ag_dev)
+            g_denom = np.sqrt(np.sum(cg_dev**2) * np.sum(ag_dev**2)) + 1e-7
+            g_corr = float(g_num / g_denom)
+
+            score = max(ncc, ncc * 0.4 + g_corr * 0.6)
+
+            if score > best_score:
+                best_score = score
                 best_cand = {
                     "x": int(cx),
                     "y": int(cy),
@@ -184,16 +217,14 @@ class ReverseAlphaRemover:
                     "height": int(ch),
                     "candidate_id": c['id'],
                     "profile": c['profile'],
-                    "confidence": round(ncc, 4),
+                    "confidence": round(score, 4),
                     "margin_right": int(w - cx - cw),
                     "margin_bottom": int(h - cy - ch),
                     "alpha_gain": 1.0
                 }
 
-        # Also evaluate freeform ROI spatial & gradient scan in bottom-right corner to find global best match
-
-        # Fallback 2: Freeform ROI spatial & gradient scan in bottom-right corner
-        roi_sz = min(w, h, 380)
+        # Fallback: Freeform ROI spatial & gradient scan in bottom-right corner
+        roi_sz = min(w, h, 400)
         roi_x, roi_y = w - roi_sz, h - roi_sz
         roi_gray = gray[roi_y:h, roi_x:w]
 
@@ -204,32 +235,33 @@ class ReverseAlphaRemover:
         for size in [36, 44, 48, 72, 96, 128]:
             if size > roi_sz - 10:
                 continue
-            templ = self.get_alpha_map(size, size, "auto")
-            t_gx = cv2.Sobel(templ, cv2.CV_32F, 1, 0, ksize=3)
-            t_gy = cv2.Sobel(templ, cv2.CV_32F, 0, 1, ksize=3)
-            t_grad = cv2.magnitude(t_gx, t_gy)
+            for prof in ["96", "48"]:
+                templ = self.get_alpha_map(size, size, prof)
+                t_gx = cv2.Sobel(templ, cv2.CV_32F, 1, 0, ksize=3)
+                t_gy = cv2.Sobel(templ, cv2.CV_32F, 0, 1, ksize=3)
+                t_grad = cv2.magnitude(t_gx, t_gy)
 
-            res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
-            res_grad = cv2.matchTemplate(roi_grad, t_grad, cv2.TM_CCOEFF_NORMED)
-            combined = np.maximum(res_gray, res_gray * 0.45 + res_grad * 0.55)
-            _, max_val, _, max_loc = cv2.minMaxLoc(combined)
+                res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
+                res_grad = cv2.matchTemplate(roi_grad, t_grad, cv2.TM_CCOEFF_NORMED)
+                combined = np.maximum(res_gray, res_gray * 0.4 + res_grad * 0.6)
+                _, max_val, _, max_loc = cv2.minMaxLoc(combined)
 
-            if max_val > best_score:
-                best_score = float(max_val)
-                ax = roi_x + max_loc[0]
-                ay = roi_y + max_loc[1]
-                best_cand = {
-                    "x": int(ax),
-                    "y": int(ay),
-                    "width": int(size),
-                    "height": int(size),
-                    "candidate_id": f"freeform-{size}",
-                    "profile": "auto",
-                    "confidence": round(float(max_val), 4),
-                    "margin_right": int(w - ax - size),
-                    "margin_bottom": int(h - ay - size),
-                    "alpha_gain": 1.0
-                }
+                if max_val > best_score:
+                    best_score = float(max_val)
+                    ax = roi_x + max_loc[0]
+                    ay = roi_y + max_loc[1]
+                    best_cand = {
+                        "x": int(ax),
+                        "y": int(ay),
+                        "width": int(size),
+                        "height": int(size),
+                        "candidate_id": f"freeform-{size}-{prof}",
+                        "profile": prof,
+                        "confidence": round(float(max_val), 4),
+                        "margin_right": int(w - ax - size),
+                        "margin_bottom": int(h - ay - size),
+                        "alpha_gain": 1.0
+                    }
 
         if best_cand and best_cand["confidence"] >= min_confidence:
             best_cand["alpha_gain"] = self._optimize_alpha_gain(
@@ -253,7 +285,10 @@ class ReverseAlphaRemover:
         height: int,
         profile: str
     ) -> float:
-        """Finds optimal alpha gain that minimizes edge residual artifacts."""
+        """
+        Finds the exact optimal alpha gain that completely zeroes out the star contour edges
+        using edge gradient projection minimization.
+        """
         h, w = image.shape[:2]
         if x + width > w or y + height > h or x < 0 or y < 0:
             return 1.0
@@ -261,18 +296,23 @@ class ReverseAlphaRemover:
         crop = image[y:y+height, x:x+width]
         alpha = self.get_alpha_map(width, height, profile)
 
+        t_gx = cv2.Sobel(alpha, cv2.CV_32F, 1, 0, ksize=3)
+        t_gy = cv2.Sobel(alpha, cv2.CV_32F, 0, 1, ksize=3)
+        denom_proj = float(np.sum(t_gx**2 + t_gy**2) + 1e-6)
+
         best_gain = 1.0
-        min_residual = float("inf")
+        min_abs_proj = float("inf")
 
-        for gain in [0.65, 0.8, 0.9, 1.0, 1.1, 1.2, 1.35]:
-            reconstructed = self.apply_reverse_alpha(crop, alpha, alpha_gain=gain)
-            gray_res = cv2.cvtColor(reconstructed, cv2.COLOR_BGR2GRAY)
-            gx = cv2.Sobel(gray_res, cv2.CV_32F, 1, 0, ksize=3)
-            gy = cv2.Sobel(gray_res, cv2.CV_32F, 0, 1, ksize=3)
-            grad_mag = np.mean(cv2.magnitude(gx, gy))
+        # Test fine grid of gains
+        for gain in np.linspace(0.70, 1.85, 24):
+            reconstructed = self.apply_reverse_alpha(crop, alpha, alpha_gain=float(gain))
+            gray_res = cv2.cvtColor(reconstructed, cv2.COLOR_BGR2GRAY).astype(np.float32)
+            r_gx = cv2.Sobel(gray_res, cv2.CV_32F, 1, 0, ksize=3)
+            r_gy = cv2.Sobel(gray_res, cv2.CV_32F, 0, 1, ksize=3)
 
-            if grad_mag < min_residual:
-                min_residual = grad_mag
+            proj = float(np.sum(r_gx * t_gx + r_gy * t_gy) / denom_proj)
+            if abs(proj) < min_abs_proj:
+                min_abs_proj = abs(proj)
                 best_gain = gain
 
         return round(float(best_gain), 2)
@@ -285,7 +325,7 @@ class ReverseAlphaRemover:
         logo_value: float = LOGO_VALUE
     ) -> np.ndarray:
         """
-        Exact Reverse Alpha Blending mathematical formula from GargantuaX:
+        Exact Reverse Alpha Blending mathematical formula:
         signalAlpha = max(0, |alpha| - ALPHA_NOISE_FLOOR) * alpha_gain
         if signalAlpha >= ALPHA_THRESHOLD:
             original = (watermarked - alpha * logo_value) / (1 - alpha)
@@ -323,17 +363,17 @@ class ReverseAlphaRemover:
 
         if position is None:
             detection = self.detect_watermark(frame)
-            if not detection or detection["confidence"] < 0.22:
+            if not detection or detection["confidence"] < 0.20:
                 # Default to bottom-right 720p/1080p catalog candidate
                 scale = min(w / 1920.0, h / 1080.0)
                 sz = int(round(72 * scale)) if (w > 1200 or h > 1200) else 48
-                mg = int(round(96 * scale)) if sz >= 48 else 32
+                mg = int(round(108 * scale)) if sz >= 48 else 48
                 position = {
                     "x": max(0, w - mg - sz),
                     "y": max(0, h - mg - sz),
                     "width": sz,
                     "height": sz,
-                    "profile": "auto",
+                    "profile": "96" if sz > 56 else "48",
                     "confidence": 0.5,
                     "alpha_gain": 1.0
                 }

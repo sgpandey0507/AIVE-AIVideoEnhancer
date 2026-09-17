@@ -52,6 +52,7 @@ class ProcessingSettings(BaseModel):
     ai_provider: str = "gemini"      # gemini, reverse_alpha, local_classical, local_model
     is_gemini_watermark: bool = False
     reverse_alpha_gain: float = 1.0
+    reverse_alpha_profile: Optional[str] = "auto"
     crop_padding_ratio: float = 0.5  # 0.25 to 1.0
     temporal_recovery_window: int = 20  # search window frames
     max_parallel_ai_requests: int = 2
@@ -124,6 +125,7 @@ class GeminiDetectResponse(BaseModel):
     height: Optional[int] = None
     confidence: Optional[float] = None
     alpha_gain: Optional[float] = 1.0
+    profile: Optional[str] = "auto"
     margin_right: Optional[int] = None
     margin_bottom: Optional[int] = None
     message: Optional[str] = None
@@ -136,6 +138,7 @@ class GeminiPreviewFrameRequest(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
     alpha_gain: float = 1.0
+    profile: Optional[str] = "auto"
 
 class SingleFrameInpaintRequest(BaseModel):
     video_id: str

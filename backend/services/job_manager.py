@@ -335,7 +335,8 @@ class JobManager:
                     "y": int(geometry.rect.y),
                     "width": int(geometry.rect.width),
                     "height": int(geometry.rect.height),
-                    "alpha_gain": settings.reverse_alpha_gain
+                    "alpha_gain": settings.reverse_alpha_gain,
+                    "profile": getattr(settings, "reverse_alpha_profile", "auto") or "auto"
                 }
 
             # Spawn hardware accelerated FFmpeg encoder pipe

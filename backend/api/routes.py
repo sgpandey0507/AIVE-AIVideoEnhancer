@@ -307,6 +307,7 @@ async def auto_detect_gemini_watermark(request: GeminiDetectRequest):
         height=result["height"],
         confidence=result["confidence"],
         alpha_gain=result.get("alpha_gain", 1.0),
+        profile=result.get("profile", "auto"),
         margin_right=result.get("margin_right"),
         margin_bottom=result.get("margin_bottom"),
         message="Gemini watermark detected successfully via Reverse Alpha analysis."
@@ -328,7 +329,8 @@ async def preview_gemini_frame(request: GeminiPreviewFrameRequest):
             "y": request.y,
             "width": request.width,
             "height": request.height,
-            "alpha_gain": request.alpha_gain
+            "alpha_gain": request.alpha_gain,
+            "profile": getattr(request, "profile", "auto") or "auto"
         }
 
     cleaned, _ = reverse_alpha_remover.remove_watermark_from_frame(

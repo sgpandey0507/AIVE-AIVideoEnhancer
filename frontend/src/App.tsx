@@ -178,6 +178,7 @@ export default function App() {
             ai_provider: 'reverse_alpha',
             is_gemini_watermark: true,
             reverse_alpha_gain: data.alpha_gain || 1.0,
+            reverse_alpha_profile: data.profile || 'auto',
           };
           setSettings(newSettings);
           await fetchCleanedFramePreview(meta.video_id, frameIdx, newGeom, newSettings);
@@ -225,6 +226,8 @@ export default function App() {
         ...settings,
         ai_provider: 'reverse_alpha',
         is_gemini_watermark: true,
+        reverse_alpha_gain: 1.0,
+        reverse_alpha_profile: '96',
       };
       setSettings(defaultSettings);
       await fetchCleanedFramePreview(meta.video_id, frameIdx, defaultGeom, defaultSettings);
@@ -258,6 +261,7 @@ export default function App() {
             width: geom.rect.width,
             height: geom.rect.height,
             alpha_gain: sett.reverse_alpha_gain || 1.0,
+            profile: sett.reverse_alpha_profile || 'auto',
           }),
         });
         if (res.ok) {
@@ -806,16 +810,68 @@ export default function App() {
 
                 {/* Status & Instructions */}
                 {removalMode === 'auto_gemini' ? (
-                  <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
-                    <div className="flex items-center gap-2">
-                      <Sparkles size={14} className="text-blue-400 shrink-0" />
-                      <span className="text-blue-300 font-medium">
-                        <strong className="text-white">Auto-Detection Active:</strong> Gemini / Veo watermark detected automatically. Zero area selection needed.
+                  <div className="flex flex-col gap-2">
+                    <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                      <div className="flex items-center gap-2">
+                        <Sparkles size={14} className="text-blue-400 shrink-0" />
+                        <span className="text-blue-300 font-medium">
+                          <strong className="text-white">Auto-Detection Active:</strong> Gemini / Veo watermark locked automatically.
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg shrink-0">
+                        ✓ Ready for 1-Click Removal
                       </span>
                     </div>
-                    <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg shrink-0">
-                      ✓ Ready for 1-Click Removal
-                    </span>
+
+                    {/* Removal Strength / Alpha Tuning Slider */}
+                    <div className="px-3.5 py-2 bg-[#090d18] border border-blue-900/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2 text-slate-300 shrink-0">
+                        <Sliders size={13} className="text-blue-400 shrink-0" />
+                        <span className="font-semibold text-slate-200">Removal Strength:</span>
+                      </div>
+                      <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-sm">
+                        <input
+                          type="range"
+                          min="0.6"
+                          max="2.0"
+                          step="0.05"
+                          value={settings.reverse_alpha_gain || 1.0}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            const updated = { ...settings, reverse_alpha_gain: val };
+                            setSettings(updated);
+                            if (videoMetadata && maskGeometry.rect) {
+                              fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, maskGeometry, updated);
+                            }
+                          }}
+                          className="flex-1 accent-blue-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                        />
+                        <span className="font-mono text-xs font-bold text-blue-300 bg-blue-500/15 px-2 py-0.5 rounded border border-blue-500/30 min-w-[50px] text-center">
+                          {Math.round((settings.reverse_alpha_gain || 1.0) * 100)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {[1.0, 1.15, 1.25, 1.4].map((preset) => (
+                          <button
+                            key={preset}
+                            onClick={() => {
+                              const updated = { ...settings, reverse_alpha_gain: preset };
+                              setSettings(updated);
+                              if (videoMetadata && maskGeometry.rect) {
+                                fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, maskGeometry, updated);
+                              }
+                            }}
+                            className={`px-2 py-0.5 text-[10px] font-mono rounded transition-all ${
+                              Math.abs((settings.reverse_alpha_gain || 1.0) - preset) < 0.03
+                                ? 'bg-blue-600 text-white font-bold shadow'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {Math.round(preset * 100)}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div className="px-3.5 py-2 bg-indigo-950/20 border border-indigo-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">

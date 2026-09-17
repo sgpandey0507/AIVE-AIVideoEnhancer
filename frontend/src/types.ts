@@ -54,6 +54,7 @@ export interface ProcessingSettings {
   ai_provider: 'gemini' | 'reverse_alpha' | 'local_classical' | 'local_model';
   is_gemini_watermark?: boolean;
   reverse_alpha_gain?: number;
+  reverse_alpha_profile?: string;
   crop_padding_ratio: number;
   temporal_recovery_window: number;
   max_parallel_ai_requests: number;
@@ -114,6 +115,7 @@ export interface GeminiDetectResponse {
   height?: number;
   confidence?: number;
   alpha_gain?: number;
+  profile?: string;
   margin_right?: number;
   margin_bottom?: number;
   message?: string;
