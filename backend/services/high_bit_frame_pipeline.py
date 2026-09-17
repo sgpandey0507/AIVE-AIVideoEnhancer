@@ -371,7 +371,7 @@ class HighBitDepthFramePipeline:
                     proc_encode.stdin.write(final_frame_16.tobytes())
                     frame_idx += 1
 
-                    if progress_callback and frame_idx % 5 == 0:
+                    if progress_callback and (frame_idx % 2 == 0 or frame_idx == total_frames):
                         progress_callback(frame_idx, total_frames)
 
             finally:

@@ -563,16 +563,26 @@ class JobManager:
                 vf_chain = plan.full_vf_filter if plan else None
 
                 def _prog(curr, tot):
+                    elapsed = time.time() - start_time
+                    pct = round(min(99.0, (curr / max(1, tot)) * 100.0), 1)
+                    fps_speed = curr / elapsed if elapsed > 0 else 1.0
+                    eta = (tot - curr) / fps_speed if fps_speed > 0 else 0.0
+
                     manifest.progress.current_frame = curr
                     manifest.progress.total_frames = tot
-                    manifest.progress.percentage = int(curr / max(1, tot) * 100)
+                    manifest.progress.percentage = pct
+                    manifest.progress.elapsed_sec = round(elapsed, 1)
+                    manifest.progress.eta_sec = round(eta, 1)
+                    manifest.progress.fps_speed = round(fps_speed, 1)
                     manifest.progress.frames_reverse_alpha = curr
+                    manifest.progress.message = f"Removing watermark ({color_info.classification}): {curr}/{tot} frames ({int(fps_speed)} FPS)"
                     self.save_manifest(manifest)
 
                 preset_val = plan.encoder_preset if plan else ("fast" if target_res[0] >= 2560 else "medium")
                 crf_val = plan.crf if plan else 18
 
-                HighBitDepthFramePipeline.process_high_bit_video_stream(
+                await asyncio.to_thread(
+                    HighBitDepthFramePipeline.process_high_bit_video_stream,
                     input_path=input_path,
                     output_path=temp_video,
                     mask_roi=mask_roi,
@@ -590,6 +600,7 @@ class JobManager:
                     hdr_style=settings.hdr_style,
                     hdr_peak=settings.hdr_peak,
                     progress_callback=_prog,
+                    cancel_event=self.cancel_events.get(job_id),
                 )
 
                 # Remux audio
