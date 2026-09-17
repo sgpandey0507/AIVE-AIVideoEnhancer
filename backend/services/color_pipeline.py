@@ -522,14 +522,14 @@ class SDRToHDRToneMapper:
         # Style preset parameters
         style_norm = style.lower().strip()
         if style_norm == "bright":
-            diffuse_white_nits = 250.0
-            midtone_gamma = 0.95
+            diffuse_white_nits = 245.0
+            midtone_gamma = 0.92
         elif style_norm == "cinema":
-            diffuse_white_nits = 140.0
-            midtone_gamma = 1.05
+            diffuse_white_nits = 160.0
+            midtone_gamma = 1.02
         else:  # "natural"
-            diffuse_white_nits = 180.0
-            midtone_gamma = 1.00
+            diffuse_white_nits = 210.0
+            midtone_gamma = 0.94
 
         target_peak = float(target_peak_nits)
 
@@ -544,29 +544,29 @@ class SDRToHDRToneMapper:
         else:
             local_weight = np.zeros_like(Y_sdr, dtype=np.float32)
 
-        # Step 4: Deterministic Inverse Tone Mapping Curve
+        # Step 4: High-Vibrancy Deterministic Inverse Tone Mapping Curve
         Y_clamped = np.clip(Y_sdr, 0.0, 1.0)
         
-        # Midtone scaling: maps [0, 0.8] -> [0, diffuse_white_nits * 0.8]
-        nits_base = (Y_clamped ** midtone_gamma) * diffuse_white_nits
+        # Base midtone scaling with gamma boost for vivid clarity
+        nits_base = np.power(Y_clamped, midtone_gamma) * diffuse_white_nits
 
-        # Highlight expansion for Y > 0.8
+        # Highlight expansion for specular highlights (using spatial variance weighting)
         headroom = max(50.0, target_peak - diffuse_white_nits)
-        h_frac = np.maximum((Y_clamped - 0.8) / 0.2, 0.0)
+        h_frac = np.maximum((Y_clamped - 0.7) / 0.3, 0.0)
         h_expand = (3.0 * h_frac ** 2 - 2.0 * h_frac ** 3) * headroom * local_weight
 
         Y_hdr_nits = nits_base + h_expand
         Y_hdr_nits = np.clip(Y_hdr_nits, 0.0, target_peak)
 
-        # Step 5: Luminance scaling for RGB channels & Saturation Compression
+        # Step 4: Luminance scaling for RGB channels & Saturation Preservation
         denom = np.maximum(Y_sdr, 1e-6)
         scale_factor = Y_hdr_nits / denom
         scale_3d = np.stack([scale_factor] * 3, axis=-1)
 
         rgb_hdr_nits = rgb_2020_linear * scale_3d
 
-        # Saturation preservation: blend highly expanded highlights slightly toward luminance to prevent neon clipping
-        sat_mask = np.clip((Y_hdr_nits - diffuse_white_nits) / max(1.0, target_peak - diffuse_white_nits), 0.0, 0.2)[..., None]
+        # Soft saturation preservation near peak
+        sat_mask = np.clip((Y_hdr_nits - diffuse_white_nits) / max(1.0, target_peak - diffuse_white_nits), 0.0, 0.15)[..., None]
         y_hdr_3d = np.stack([Y_hdr_nits] * 3, axis=-1)
         rgb_hdr_nits = (1.0 - sat_mask) * rgb_hdr_nits + sat_mask * y_hdr_3d
 
