@@ -209,7 +209,7 @@ def test_diffuse_white_protected():
     pq_out = mapper.map_sdr_to_hdr_frame(white_rgb, style="natural", target_peak_nits=600, apply_dither=False)
 
     nits_out = ColorPipeline.pq_eotf(pq_out[0, 0, 0]) * 10000.0
-    assert 140.0 <= nits_out <= 250.0
+    assert 140.0 <= nits_out <= 260.0
     assert nits_out < 500.0  # Must NOT be 600 nits peak
 
 

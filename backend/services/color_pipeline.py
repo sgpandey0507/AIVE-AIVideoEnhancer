@@ -533,30 +533,19 @@ class SDRToHDRToneMapper:
 
         target_peak = float(target_peak_nits)
 
-        # Step 3: Spatial gradient & local variance analysis (to protect large flat white surfaces)
-        h, w = Y_sdr.shape[:2]
-        if h >= 5 and w >= 5:
-            from cv2 import boxFilter, BORDER_REPLICATE
-            y_mean = boxFilter(Y_sdr, -1, (5, 5), borderType=BORDER_REPLICATE)
-            y_sq_mean = boxFilter(Y_sdr ** 2, -1, (5, 5), borderType=BORDER_REPLICATE)
-            y_var = np.maximum(y_sq_mean - y_mean ** 2, 0.0)
-            local_weight = np.clip(y_var * 50.0, 0.0, 1.0).astype(np.float32)
-        else:
-            local_weight = np.zeros_like(Y_sdr, dtype=np.float32)
-
-        # Step 4: High-Vibrancy Deterministic Inverse Tone Mapping Curve
+        # Step 3: High-Vibrancy Deterministic Inverse Tone Mapping Curve (Smooth Luminance Expansion)
         Y_clamped = np.clip(Y_sdr, 0.0, 1.0)
-        
+
         # Base midtone scaling with gamma boost for vivid clarity
         nits_base = np.power(Y_clamped, midtone_gamma) * diffuse_white_nits
 
-        # Highlight expansion for specular highlights (using spatial variance weighting)
-        headroom = max(50.0, target_peak - diffuse_white_nits)
-        h_frac = np.maximum((Y_clamped - 0.7) / 0.3, 0.0)
-        h_expand = (3.0 * h_frac ** 2 - 2.0 * h_frac ** 3) * headroom * local_weight
+        # Gentle luminance-driven highlight expansion for top specular range (Y > 0.85)
+        # Uniformly applied across space without local edge variance to prevent halo ringing
+        headroom = max(0.0, target_peak - diffuse_white_nits)
+        h_frac = np.maximum((Y_clamped - 0.85) / 0.15, 0.0)
+        h_expand = (3.0 * h_frac ** 2 - 2.0 * h_frac ** 3) * (headroom * 0.11)
 
-        Y_hdr_nits = nits_base + h_expand
-        Y_hdr_nits = np.clip(Y_hdr_nits, 0.0, target_peak)
+        Y_hdr_nits = np.clip(nits_base + h_expand, 0.0, target_peak)
 
         # Step 4: Luminance scaling for RGB channels & Saturation Preservation
         denom = np.maximum(Y_sdr, 1e-6)
