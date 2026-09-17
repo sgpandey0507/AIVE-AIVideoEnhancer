@@ -326,6 +326,10 @@ export default function App() {
     sett: ProcessingSettings = settings
   ) => {
     if (!geom.rect) return;
+
+    const resolvedEngine = resolveProcessingEngine(sett.processing_engine || 'auto', webgpuCapabilities);
+    const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
+
     setIsCleaningFrame(true);
 
     try {
@@ -349,6 +353,12 @@ export default function App() {
           setCleanedFrameUrl(URL.createObjectURL(blob));
         }
       } else {
+        // Policy: When Browser WebGPU is selected, do NOT call /api/inpaint/preview-frame
+        if (isBrowserWebGPU) {
+          setCleanedFrameUrl(null);
+          return;
+        }
+
         const res = await fetch('/api/inpaint/preview-frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -380,7 +390,7 @@ export default function App() {
     if (videoMetadata && maskGeometry.rect) {
       fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, maskGeometry, settings);
     }
-  }, [currentFrame]);
+  }, [currentFrame, settings, removalMode]);
 
   // Handle Box Selection directly on Video Preview
   const handleBoxMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -479,23 +489,29 @@ export default function App() {
 
     const engineChoice = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
 
-    if (engineChoice.engine === 'browser_webgpu' && videoElementRef.current) {
-      // Execute 100% Client-Side WebGPU Processing Engine
-      setIsStartingJob(true);
-      try {
-        const engine = new BrowserWebGPUEngine();
-        await engine.processVideo(
-          videoElementRef.current,
-          maskGeometry,
-          settings,
-          (prog) => setBrowserEngineProgress(prog)
-        );
-      } catch (err: any) {
-        setErrorMessage(err.message || 'Browser WebGPU execution error. Falling back to Server Native Engine.');
-        // Fallback to Server Native Engine
-        await executeServerJob();
-      } finally {
-        setIsStartingJob(false);
+    if (engineChoice.engine === 'browser_webgpu') {
+      if (removalMode === 'custom_manual' || settings.ai_provider !== 'reverse_alpha' || !settings.is_gemini_watermark) {
+        setErrorMessage('Custom object/inpainting removal is not available in Browser WebGPU yet. Switch to Native Reference to use this mode.');
+        return;
+      }
+
+      if (videoElementRef.current) {
+        // Execute 100% Client-Side WebGPU Processing Engine
+        setIsStartingJob(true);
+        try {
+          const engine = new BrowserWebGPUEngine();
+          await engine.processVideo(
+            videoElementRef.current,
+            maskGeometry,
+            settings,
+            (prog) => setBrowserEngineProgress(prog)
+          );
+        } catch (err: any) {
+          setErrorMessage(err.message || 'Browser WebGPU execution failed.');
+          // Policy: Do not call native backend fallback on WebGPU failure
+        } finally {
+          setIsStartingJob(false);
+        }
       }
       return;
     }
@@ -1506,25 +1522,48 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  <div className="px-3.5 py-2 bg-indigo-950/20 border border-indigo-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
-                    <div className="flex items-center gap-2">
-                      <MousePointer size={14} className="text-indigo-400 shrink-0" />
-                      <span>Click and drag on the video to select the unwanted title or region.</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                  resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities).engine === 'browser_webgpu' ? (
+                    <div className="p-4 bg-amber-950/40 border border-amber-500/50 rounded-xl flex items-center justify-between gap-3 text-xs shadow-lg">
+                      <div className="flex items-center gap-2.5">
+                        <AlertCircle size={18} className="text-amber-400 shrink-0" />
+                        <div className="text-amber-200">
+                          <p className="font-semibold text-amber-200">
+                            Custom object/inpainting removal is not available in Browser WebGPU yet.
+                          </p>
+                          <p className="text-[11px] text-amber-300/80 mt-0.5">
+                            Switch to Native Reference to use this mode.
+                          </p>
+                        </div>
+                      </div>
                       <button
-                        onClick={applyCenterPreset}
-                        className="px-2 py-0.5 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded border border-slate-700 transition-all"
+                        type="button"
+                        onClick={() => setSettings(s => ({ ...s, processing_engine: 'server' }))}
+                        className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs rounded-lg shadow-md transition-all shrink-0 cursor-pointer"
                       >
-                        Center Title
+                        Use Native Reference
                       </button>
-                      {maskGeometry.rect && (
-                        <span className="font-mono text-[11px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded shrink-0">
-                          {Math.round(maskGeometry.rect.width)}×{Math.round(maskGeometry.rect.height)}px
-                        </span>
-                      )}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="px-3.5 py-2 bg-indigo-950/20 border border-indigo-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                      <div className="flex items-center gap-2">
+                        <MousePointer size={14} className="text-indigo-400 shrink-0" />
+                        <span>Click and drag on the video to select the unwanted title or region.</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={applyCenterPreset}
+                          className="px-2 py-0.5 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded border border-slate-700 transition-all"
+                        >
+                          Center Title
+                        </button>
+                        {maskGeometry.rect && (
+                          <span className="font-mono text-[11px] text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded shrink-0">
+                            {Math.round(maskGeometry.rect.width)}×{Math.round(maskGeometry.rect.height)}px
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )
                 )}
 
                 {/* INTERACTIVE VIDEO FRAME / COMPARISON VIEWER */}

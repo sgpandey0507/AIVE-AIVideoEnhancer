@@ -340,6 +340,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                 </label>
               </div>
+
+              {settings.processing_engine === 'browser_webgpu' && (settings.ai_provider === 'local_classical' || !settings.is_gemini_watermark) && (
+                <div className="mt-2 p-3 bg-amber-950/40 border border-amber-500/50 rounded-lg text-xs space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                    <p className="text-amber-200 text-[11px] leading-snug">
+                      Custom object/inpainting removal is not available in Browser WebGPU yet. Switch to Native Reference to use this mode.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSettingsChange({ ...settings, processing_engine: 'server' })}
+                    className="w-full py-1.5 px-2 bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs rounded transition-all cursor-pointer shadow"
+                  >
+                    Use Native Reference
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Alpha Gain Fine-Tuning Slider */}
