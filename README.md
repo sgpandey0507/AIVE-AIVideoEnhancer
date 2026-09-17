@@ -1,205 +1,120 @@
 # Midyim Gemini Watermark Remover
 
-A high-performance, production-quality local web application built for macOS that removes visual overlays, Gemini watermarks, logos, subtitles, or unwanted objects from user-owned videos.
-
-Features frame-accurate tracking, multi-frame neighbor background recovery, temporal optical-flow stabilization, and crop-based AI reconstruction via Google Gemini (with offline local fallback).
+A premier, **100% LOCAL, NON-AI** video watermark-restoration, quality enhancement, and deterministic video-scaling application built for macOS (Apple Silicon accelerated).
 
 ---
 
-## Key Features
+## Key Highlights & Inviolable Principles
 
-1. **Local-First & Privacy Preserving**:
-   - Ingestion, frame extraction, tracking, neighbor background recovery, temporal stabilization, and video reassembly occur 100% locally on your machine.
-   - When Gemini AI mode is enabled, **only tight bounding crops (+padding)** around the masked region are sent to Google Gemini.
-   - Pixels outside the mask boundary are **guaranteed to remain untouched from the original footage**.
-   - A toggleable **Offline Local Only** mode ensures zero network calls.
-
-2. **Interactive Visual Mask Editor**:
-   - **Rectangle Tool**: Click and drag to create precise bounding boxes.
-   - **Brush Tool**: Freehand painting with adjustable brush diameter ($3\text{px}\text{–}60\text{px}$).
-   - **Eraser Tool**: Freehand mask carving to fine-tune boundaries.
-   - **Polygon Tool**: Click multi-point vertices for arbitrary shapes.
-   - **Reference Template Mode**: Upload unwanted overlay PNGs (with alpha transparency) for automated multi-scale detection.
-   - **Canvas Zoom & Pan**: Fluid zoom ($20\%\text{–}500\%$) and middle-click/space-drag panning.
-
-3. **Advanced Mask Refinement & Ghost Suppression**:
-   - **Resolution-Adaptive Dilation**: Automatically scales dilation ($3\text{–}20\text{px}$) based on video resolution to eliminate edge halos.
-   - **Gaussian Edge Feathering**: Smooth multi-level alpha blending with original footage.
-   - **Ghost Suppression**: Gradient analysis for semi-transparent watermarks and drop-shadows.
-
-4. **Multi-Strategy Temporal Reconstruction Engine**:
-   - **Priority 1: Multi-Frame Neighbor Background Recovery**: Searches candidate frames at offsets $\pm 1, \pm 2, \pm 5, \pm 10, \pm 20$ using optical flow to recover clean, unoccluded background footage revealed by camera motion.
-   - **Priority 2: Optical Flow Warping**: Warps previous high-confidence reconstruction ($N-1$) to current frame ($N$).
-   - **Priority 3: Classical Inpainting**: Fast OpenCV Navier-Stokes/Telea inpainting for uniform or small regions.
-   - **Priority 4: Generative Crop AI**: Google Gemini (`gemini-3.1-flash-image`) for complex scene textures.
-   - **Temporal Anti-Flicker Pass**: Multi-frame smoothing across sequentially reconstructed crops.
-
-5. **Apple Silicon Hardware Acceleration & Audio Preservation**:
-   - Video re-encoding leverages `h264_videotoolbox` hardware encoding on Apple Silicon Macs, falling back to `libx264`.
-   - Audio tracks are remuxed losslessly (`-c:a copy` or high-bitrate AAC fallback), preserving exact synchronization, FPS, and timestamps.
-
-6. **Fast 2–5s Preview & Resumable Processing**:
-   - Generate interactive 2–5s preview clips around any scrubbed timestamp.
-   - Split slider and side-by-side before/after comparison modes.
-   - Job manifest caching (`job.json`) with Pause, Resume, and Cancel support.
-
----
-
-## Architecture Overview
-
-```
-                                  +-----------------------+
-                                  |  Web UI (React+Vite)  |
-                                  | http://localhost:8765 |
-                                  +-----------+-----------+
-                                              | REST / SSE
-                                              v
-                              +-------------------------------+
-                              |    FastAPI Backend Server     |
-                              +---------------+---------------+
-                                              |
-               +------------------------------+------------------------------+
-               |                              |                              |
-               v                              v                              v
-      +------------------+          +-------------------+          +--------------------+
-      |  Video Ingestion |          |  Mask & Tracking  |          |    Frame Pipeline  |
-      |   (FFprobe/FFmpeg)          |  - Rect / Brush   |          |  - Scene Detection |
-      |  - Metadata      |          |  - Polygon        |          |  - Dilation/Feather|
-      |  - Lossless Extr.|          |  - Template Match |          |  - Semi-Trans Mat. |
-      |  - Audio Extract |          |  - Static / Flow  |          |  - Alpha Estimation|
-      +------------------+          +-------------------+          +--------------------+
-                                              |
-                                              v
-                        +-------------------------------------------+
-                        |      Temporal Reconstruction Engine       |
-                        |  Priority 1: Multi-frame Neighbor Recovery|
-                        |              (±1, ±2, ±5, ±10, ±20)       |
-                        |  Priority 2: Optical Flow Warping (N-1)   |
-                        |  Priority 3: Classical Inpaint (Telea/NS) |
-                        |  Priority 4: Generative Crop AI (Gemini)  |
-                        +---------------------+---------------------+
-                                              |
-                                              v
-                        +-------------------------------------------+
-                        |      Post-Processing & Video Reassembly   |
-                        |  - Strict Non-Mask Pixel Passthrough      |
-                        |  - Temporal Smoothing / Anti-Flicker Pass |
-                        |  - Poisson / Seamless Edge Blending       |
-                        |  - FFmpeg Reassembly & Audio Remux        |
-                        +---------------------+---------------------+
-                                              |
-                                              v
-                                       [ final.mp4 ]
-```
-
----
-
-## Prerequisites
-
-- macOS (Apple Silicon M1/M2/M3/M4 or Intel)
-- Python 3.11+
-- Homebrew & FFmpeg:
-  ```bash
-  brew install ffmpeg
-  ```
-- Node.js 18+ and npm (for building the React frontend)
+- **100% Offline / Local / Non-AI**:
+  - Requires **NO API keys**, **NO cloud accounts**, **NO internet connection**, **NO tokens**, and **NO credits**.
+  - 0% AI hallucination: Mathematical inverse alpha blending and optical-flow background reconstruction.
+- **Single-Pass Deterministic Pipeline**:
+  - Processing is performed in **ONE single final encode**:
+    `Decode -> Reverse-Alpha Restore -> Direct Scaler (Lanczos/Spline36/Bicubic) -> Optional Sharpen -> Single Final Encode -> Lossless Audio Remux`.
+  - Zero multi-generation lossy re-encoding artifacts.
+- **Advanced Media & Color Analysis**:
+  - Deep FFprobe inspection: Container format, bitrate, CFR vs VFR detection, bit depth (8/10/12-bit), color primaries (`bt709`, `bt2020`, `smpte170m`), transfer characteristics (`bt709`, `smpte2084`/PQ, `arib-std-b67`/HLG), matrix coefficients, color range (`tv`/limited vs `pc`/full), and HDR/SDR classification.
+- **Aspect-Ratio-Preserving Resolution Policy**:
+  - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
+  - Built-in resolution targets (720p, 1080p, 1440p 2K, 2160p 4K, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
+- **Calibrated Multi-Codec Quality Presets**:
+  - Hardware encoding: Apple Silicon `h264_videotoolbox`, `hevc_videotoolbox`, and Apple ProRes (`prores_ks`).
+  - Calibrated CRF quality tiers (Standard, High, Maximum, Near-Lossless) with full source color tag retention.
+- **Lossless Audio Preservation**:
+  - Exact direct audio pass-through (`-c:a copy`) with timestamp alignment (`-avoid_negative_ts make_zero`), ensuring sample-accurate sync.
+- **Dual Interface**:
+  - Modern Web GUI with Before/After Split Comparison Slider on `http://127.0.0.1:8765`.
+  - Unified CLI (`./gwr`) with `inspect`, `remove`, and `benchmark` commands.
 
 ---
 
 ## Quick Start
 
-### 1. Launch with One-Click Script
-
-Simply run:
+### 1. Web UI Application
 ```bash
 ./start.sh
 ```
-This script will:
-1. Verify FFmpeg installation and Apple Silicon VideoToolbox support.
-2. Initialize and activate the Python virtual environment (`./venv`).
-3. Install backend dependencies from `requirements.txt`.
-4. Build the Vite frontend application.
-5. Start the FastAPI server on `http://localhost:8765` and automatically open your default browser.
+Open **`http://127.0.0.1:8765`** in your browser.
 
----
+### 2. Command Line Interface (`./gwr`)
 
-### 2. Manual Setup
-
+#### Deep Media & Color Inspection:
 ```bash
-# 1. Create and activate Python virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# 2. Install backend dependencies
-pip install -r requirements.txt
-
-# 3. Configure .env
-cp .env.example .env
-# Edit .env and insert your GEMINI_API_KEY
-
-# 4. Build Frontend
-cd frontend
-npm install
-npm run build
-cd ..
-
-# 5. Start Backend Server
-export PYTHONPATH=.
-python3 -m uvicorn backend.main:app --host 0.0.0.0 --port 8765 --reload
+./gwr inspect sample/sample_video.mp4
 ```
 
-Then open [http://localhost:8765](http://localhost:8765) in your web browser.
-
----
-
-## Configuration (`.env`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `GEMINI_API_KEY` | `""` | Google Gemini API key for generative crop reconstruction |
-| `AI_PROVIDER` | `gemini` | Reconstruction engine: `gemini` or `local_classical` |
-| `MAX_PARALLEL_AI_REQUESTS` | `2` | Maximum concurrent asynchronous API requests |
-| `GEMINI_MODEL` | `gemini-3.1-flash-image` | Gemini image generation / inpainting model |
-| `PORT` | `8765` | Server port |
-| `HOST` | `0.0.0.0` | Server bind host |
-| `TEMP_DIR` | `./temp` | Directory for temporary frame extraction and job manifests |
-| `OUTPUT_DIR` | `./output` | Directory for exported videos and previews |
-
----
-
-## Quality Presets
-
-- **⚡ Fast**: Prioritizes multi-frame neighbor background recovery and classical Navier-Stokes inpainting. Near real-time execution with minimal external API calls.
-- **⚖ Balanced**: Full temporal optical flow propagation combined with Gemini crop reconstruction for unresolved complex scene regions.
-- **★ High Quality**: Maximum temporal search window ($\pm 20$ frames), expanded context padding ($75\%\text{–}100\%$), and dual-pass temporal anti-flicker smoothing.
-
----
-
-## Automated Tests
-
-Run the full automated test suite:
+#### Watermark Removal & Direct Lanczos Upscale:
 ```bash
-export PYTHONPATH=.
+./gwr remove sample/sample_video.mp4 -o output/clean_1080p.mp4 --resolution 1080p --scaler lanczos --sharpen
+```
+
+#### Run Objective Quality & Performance Benchmark:
+```bash
+./gwr benchmark sample/sample_video.mp4
+```
+
+---
+
+## CLI Options Reference (`./gwr remove`)
+
+| Option | Values / Description | Default |
+|---|---|---|
+| `-o, --output` | Destination file path | `<input>_clean.mp4` |
+| `--gain` | Reverse Alpha gain multiplier (`0.20` to `1.80`) | Auto-calibrated |
+| `--profile` | Watermark template profile (`auto`, `96`, `48`, `36`, `veo_text`) | `auto` |
+| `--resolution` | Output target (`original`, `720p`, `1080p`, `1440p`, `4k`, `1.5x`, `2x`) | `original` |
+| `--scaler` | Scaler algorithm (`lanczos`, `spline36`, `bicubic`, `bilinear`) | `lanczos` |
+| `--sharpen` | Enable subtle post-scaler unsharp mask | Off |
+| `--sharpen-strength` | Unsharp strength parameter (`0.10` to `0.80`) | `0.25` |
+| `--codec` | Video encoder (`auto`, `h264`, `hevc`, `prores`) | `auto` |
+| `--preset` | Quality tier (`standard`, `high`, `max`, `near_lossless`) | `high` |
+| `--no-polish` | Disable bilateral footprint polish filter | Active |
+
+---
+
+## Technical Architecture
+
+```mermaid
+flowchart TD
+    A["Source Video File"] --> B["Advanced Media & Color Analysis (FFprobe)"]
+    B --> C["Audio Stream Extract / Buffer"]
+    B --> D["Video Decoder Stream"]
+    
+    D --> E["Scene Cut Detector & Motion Gate"]
+    E --> F["Reverse-Alpha Blending Engine\n(Edge Gradient Minimizer & Bilateral Footprint Polish)"]
+    F --> G["Temporal Stabilization (Scene-Cut Reset)"]
+    
+    G --> H{"Target Resolution = Source?"}
+    H -- "Yes" --> J["Optional Subtle Sharpening"]
+    H -- "No (Upscale/Downscale)" --> I["Direct High-Precision Scaler\n(Lanczos / Spline36 / Bicubic)"]
+    I --> J
+    
+    J --> K["Single Final Hardware/Software Encoder\n(H.264 / HEVC / ProRes with Color Metadata Retention)"]
+    C --> L["Lossless Audio Remux (-c:a copy)"]
+    K --> M["Final Lossless Clean Video Container"]
+    L --> M
+```
+
+---
+
+## Test Suite
+
+Run the full automated test and benchmark suite:
+```bash
 ./venv/bin/pytest tests/ -v
 ```
 
-The test suite programmatically creates a synthetic test video (with moving patterns, overlay text, and a synthesized 440Hz audio tone) and verifies:
-- Metadata extraction via `ffprobe`
-- Lossless frame extraction and orientation
-- Mask generation, dilation, and feathering
-- Alpha-aware template matching and temporal smoothing
-- Scene cut detection
-- Static mask micro-alignment
-- Strict byte-identical preservation of non-mask pixels
-- Multi-frame neighbor background recovery
-- Video reassembly with VideoToolbox/libx264 and lossless audio preservation
-- Resumable job manifest caching (`job.json`)
+### Verified Test Matrix:
+- `test_objective_reverse_alpha_psnr_and_ssim` (>45 dB PSNR / >0.98 SSIM ground truth restoration)
+- `test_resolution_policy_even_dimensions_and_aspect_ratios` (Even dimension enforcement)
+- `test_scaler_filter_chain_builder` (Lanczos, Spline36, Bicubic, Unsharp)
+- `test_quality_presets_and_color_tag_retention` (VideoToolbox, HEVC, ProRes, BT.709 tags)
+- `test_end_to_end_upscale_and_watermark_removal_pipeline` (Single pass 360p -> 1080p + Audio Copy)
+- `test_strict_non_mask_pixel_preservation` (Byte-for-byte non-ROI preservation)
+- `test_gemini_watermark_auto_detection` (Spatial & gradient correlation matching)
 
 ---
 
-## Known Limitations & Best Practices
-
-1. **Extreme Subject Occlusions**: If an unwanted object covers a face or body moving violently in 3D perspective across all neighbor frames, the AI inpainting model reconstructs realistic texture, but fine high-frequency facial micro-details may vary subtly between long scene cuts.
-2. **Rapid Light Flashes**: Drastic strobe lighting changes across scene cuts will trigger scene-cut detection and reset temporal warping to avoid ghosting.
-3. **API Rate Limits**: The built-in rate limiter queues AI requests with exponential backoff. For long videos ($>10\text{ minutes}$), we recommend using **Balanced** or **Fast** presets to maximize real neighbor-frame recovery.
-
+## License & Intended Use
+This project is intended exclusively for media that the user owns or is authorized to modify.

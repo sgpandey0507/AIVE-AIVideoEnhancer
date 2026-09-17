@@ -14,7 +14,8 @@ import {
   Download, CheckCircle2, ChevronRight, Settings2,
   SlidersHorizontal, Trash2, ArrowRight, Loader2,
   FileVideo, Eye, Square, Box, MousePointer,
-  RotateCcw, Sparkle
+  RotateCcw, Sparkle, Maximize2, Zap, Monitor,
+  Music, Volume2, Cpu, Check, Activity
 } from 'lucide-react';
 
 export default function App() {
@@ -28,6 +29,7 @@ export default function App() {
   // Mode: Simple (1-Click) vs Advanced (Canvas Mask Editor)
   const [isAdvancedMode, setIsAdvancedMode] = useState<boolean>(false);
   const [removalMode, setRemovalMode] = useState<'auto_gemini' | 'custom_manual'>('auto_gemini');
+  const [showExportOptions, setShowExportOptions] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   // Preview & Comparison State
@@ -52,15 +54,22 @@ export default function App() {
 
   // Processing Settings
   const [settings, setSettings] = useState<ProcessingSettings>({
-    quality_mode: 'BALANCED',
+    quality_mode: 'HIGH_QUALITY',
     object_type: 'STATIC',
-    ai_provider: 'local_classical',
-    is_gemini_watermark: false,
+    ai_provider: 'reverse_alpha',
+    is_gemini_watermark: true,
     reverse_alpha_gain: 1.0,
+    reverse_alpha_profile: 'auto',
+    apply_footprint_polish: true,
     crop_padding_ratio: 0.5,
     temporal_recovery_window: 50,
-    max_parallel_ai_requests: 2,
     export_resolution: 'original',
+    export_scaler: 'lanczos',
+    export_sharpen: false,
+    sharpen_strength: 0.25,
+    export_codec: 'auto',
+    export_quality_preset: 'high',
+    preserve_audio: true,
     start_frame: 0,
   });
 
@@ -347,7 +356,6 @@ export default function App() {
     if (!isSelectingBox) return;
     setIsSelectingBox(false);
     if (videoMetadata && maskGeometry.rect && maskGeometry.rect.width > 10 && maskGeometry.rect.height > 10) {
-      // Re-fetch cleaned frame preview on new box
       fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, maskGeometry, settings);
     }
   };
@@ -384,48 +392,6 @@ export default function App() {
     };
     setMaskGeometry(newGeom);
     const newSett: ProcessingSettings = { ...settings, ai_provider: 'local_classical', is_gemini_watermark: false };
-    setSettings(newSett);
-    fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, newGeom, newSett);
-  };
-
-  const applyBottomRightPreset = () => {
-    if (!videoMetadata) return;
-    const w = videoMetadata.width;
-    const h = videoMetadata.height;
-
-    let sz = 48;
-    let mr = 96;
-    let mb = 96;
-
-    if (w >= 1900 || h >= 1900) {
-      sz = 72;
-      mr = 108;
-      mb = 108;
-    } else if (w === 1280 && h === 720) {
-      sz = 48;
-      mr = 96;
-      mb = 96;
-    } else if (w === 720 && h === 1280) {
-      sz = 48;
-      mr = 96;
-      mb = 96;
-    } else {
-      const scale = Math.min(w / 1920.0, h / 1080.0);
-      sz = Math.max(24, Math.round(72 * scale));
-      mr = Math.max(16, Math.round(108 * scale));
-      mb = Math.max(16, Math.round(108 * scale));
-    }
-
-    const newGeom: MaskGeometry = {
-      type: 'rect',
-      rect: { x: w - mr - sz, y: h - mb - sz, width: sz, height: sz },
-      dilation_px: 2,
-      feather_px: 2,
-      ghost_suppression: false,
-      semi_transparent: true,
-    };
-    setMaskGeometry(newGeom);
-    const newSett: ProcessingSettings = { ...settings, ai_provider: 'reverse_alpha', is_gemini_watermark: true };
     setSettings(newSett);
     fetchCleanedFramePreview(videoMetadata.video_id, currentFrame, newGeom, newSett);
   };
@@ -504,10 +470,36 @@ export default function App() {
   const isJobProcessing = isStartingJob || (activeJob !== null && !['completed', 'failed', 'cancelled'].includes(activeJob.status));
   const isJobCompleted = activeJob !== null && activeJob.status === 'completed';
 
+  // Calculate target output dimension string for display
+  const getTargetResolutionDisplay = () => {
+    if (!videoMetadata) return '';
+    const pres = settings.export_resolution;
+    if (pres === 'original') return `${videoMetadata.width}×${videoMetadata.height}`;
+    if (pres === '720p') {
+      const isP = videoMetadata.height > videoMetadata.width;
+      return isP ? '720×1280' : '1280×720';
+    }
+    if (pres === '1080p') {
+      const isP = videoMetadata.height > videoMetadata.width;
+      return isP ? '1080×1920' : '1920×1080';
+    }
+    if (pres === '1440p' || pres === '2k') {
+      const isP = videoMetadata.height > videoMetadata.width;
+      return isP ? '1440×2560' : '2560×1440';
+    }
+    if (pres === '2160p' || pres === '4k') {
+      const isP = videoMetadata.height > videoMetadata.width;
+      return isP ? '2160×3840' : '3840×2160';
+    }
+    if (pres === '1.5x') return `${Math.round(videoMetadata.width * 1.5)}×${Math.round(videoMetadata.height * 1.5)}`;
+    if (pres === '2x') return `${videoMetadata.width * 2}×${videoMetadata.height * 2}`;
+    return pres;
+  };
+
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#090d14] text-slate-100 overflow-hidden select-none font-sans">
+    <div className="flex flex-col h-screen w-screen bg-[#070a10] text-slate-100 overflow-hidden select-none font-sans">
       {/* Top Header */}
-      <header className="h-14 bg-[#0e131f] border-b border-slate-800/80 flex items-center justify-between px-6 shrink-0 shadow-sm z-30">
+      <header className="h-14 bg-[#0d121d] border-b border-slate-800/80 flex items-center justify-between px-6 shrink-0 shadow-md z-30">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/25">
             <Sparkles size={17} className="text-white" />
@@ -516,8 +508,9 @@ export default function App() {
             <h1 className="text-sm font-bold tracking-tight text-white">
               Midyim Gemini Watermark Remover
             </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
-              100% Local • Apple Silicon Accelerated
+            <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              100% Local Non-AI • Single-Pass Encode
             </span>
           </div>
         </div>
@@ -525,19 +518,19 @@ export default function App() {
         <div className="flex items-center gap-3">
           {videoMetadata && !isJobProcessing && !isJobCompleted && (
             <button
-              onClick={() => setIsAdvancedMode(!isAdvancedMode)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
-                isAdvancedMode
-                  ? 'bg-blue-600 text-white border-blue-500 shadow'
-                  : 'bg-slate-800/60 text-slate-300 border-slate-700 hover:text-white hover:bg-slate-800'
+              onClick={() => setShowExportOptions(!showExportOptions)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                showExportOptions
+                  ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/30'
+                  : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white hover:bg-slate-800'
               }`}
             >
-              <SlidersHorizontal size={13} />
-              <span>{isAdvancedMode ? 'Simple Mode' : 'Advanced Brush & Masks'}</span>
+              <Settings2 size={13} />
+              <span>Upscale & Codec Settings</span>
             </button>
           )}
 
-          <label className="flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 cursor-pointer transition-all shadow">
+          <label className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 border border-blue-500 rounded-lg text-xs font-bold text-white cursor-pointer transition-all shadow-md shadow-blue-600/20">
             <Upload size={13} />
             <span>{videoMetadata ? 'Change Video' : 'Choose Video'}</span>
             <input
@@ -591,8 +584,8 @@ export default function App() {
         {/* 1. EMPTY STATE: UPLOAD DROPZONE                                     */}
         {/* =================================================================== */}
         {!videoMetadata ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#090d14]">
-            <div className="max-w-xl w-full p-10 rounded-3xl bg-[#0f1422] border-2 border-dashed border-slate-800 hover:border-blue-500/80 transition-all shadow-2xl flex flex-col items-center gap-5">
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a10]">
+            <div className="max-w-xl w-full p-10 rounded-3xl bg-[#0e131f] border-2 border-dashed border-slate-800 hover:border-blue-500/80 transition-all shadow-2xl flex flex-col items-center gap-5">
               <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-500/10 to-indigo-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shadow-inner">
                 <Video size={40} />
               </div>
@@ -602,7 +595,7 @@ export default function App() {
                   Upload video to remove watermark
                 </h2>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Works on Gemini watermarks, logos, subtitles, and animated titles with AI multi-frame background recovery.
+                  Mathematical reverse-alpha restoration for Gemini/Veo videos with Apple Silicon hardware acceleration and lossless audio preservation.
                 </p>
               </div>
 
@@ -622,69 +615,25 @@ export default function App() {
               </label>
 
               <div className="pt-4 border-t border-slate-800/80 w-full flex items-center justify-center gap-4 text-[11px] text-slate-400">
-                <span className="flex items-center gap-1">
-                  <ShieldCheck size={14} className="text-emerald-400" />
-                  100% Local on Mac
+                <span className="flex items-center gap-1 font-semibold text-emerald-400">
+                  <ShieldCheck size={14} />
+                  100% Local (0 API Calls)
                 </span>
                 <span>•</span>
-                <span>MP4, MOV, WebM</span>
+                <span>Lanczos / Spline36 Upscaler</span>
                 <span>•</span>
                 <span>Lossless Audio Copy</span>
               </div>
             </div>
           </div>
-        ) : isAdvancedMode ? (
-          /* =================================================================== */
-          /* 2. ADVANCED MODE: CANVAS EDITOR & EXTENDED SETTINGS                  */
-          /* =================================================================== */
-          <>
-            {activeView === 'editor' ? (
-              <CanvasEditor
-                frameImageSrc={frameSrc}
-                videoWidth={videoMetadata.width}
-                videoHeight={videoMetadata.height}
-                maskGeometry={maskGeometry}
-                onMaskChange={(geom) => setMaskGeometry(geom)}
-                activeTool={activeTool}
-                setActiveTool={setActiveTool}
-                brushRadius={brushRadius}
-                setBrushRadius={setBrushRadius}
-              />
-            ) : (
-              <ComparisonSlider
-                originalSrc={frameSrc || ''}
-                resultSrc={cleanedFrameUrl || previewResultUrl || frameSrc || ''}
-                width={videoMetadata.width}
-                height={videoMetadata.height}
-              />
-            )}
-
-            <SettingsPanel
-              maskGeometry={maskGeometry}
-              onMaskChange={(geom) => setMaskGeometry(geom)}
-              settings={settings}
-              onSettingsChange={(sett) => setSettings(sett)}
-              estimation={estimation}
-              onRefreshEstimate={() => {}}
-              onGeneratePreview={() => {}}
-              onStartFullProcess={handleStartFullProcess}
-              isProcessing={isJobProcessing}
-              isPreviewing={isPreviewing}
-              onTemplateUpload={() => {}}
-              hasTemplate={false}
-              onAutoDetectGemini={() => triggerAutoDetect(videoMetadata)}
-              isDetectingGemini={isDetectingGemini}
-              geminiDetectInfo={geminiDetectInfo}
-            />
-          </>
         ) : (
           /* =================================================================== */
-          /* 3. SIMPLE INTERFACE: SCRUBBABLE PLAYER + CLICK & DRAG SELECTION     */
+          /* 2. ACTIVE WORKSPACE                                                 */
           /* =================================================================== */
-          <div className="flex-1 flex flex-col items-center justify-center p-6 max-w-4xl mx-auto w-full overflow-y-auto">
+          <div className="flex-1 flex flex-col items-center justify-center p-5 max-w-5xl mx-auto w-full overflow-y-auto">
             {/* COMPLETED STATE: PLAY CLEANED VIDEO & DOWNLOAD */}
             {isJobCompleted && activeJob ? (
-              <div className="w-full bg-[#0f1422] border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-5">
+              <div className="w-full bg-[#0e131f] border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-5">
                 <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
                   <CheckCircle2 size={16} />
                   <span>Watermark Removed Successfully!</span>
@@ -737,7 +686,7 @@ export default function App() {
               </div>
             ) : isJobProcessing && activeJob ? (
               /* PROCESSING STATE: LIVE PROGRESS BAR */
-              <div className="w-full max-w-xl bg-[#0f1422] border border-slate-800 rounded-2xl p-8 shadow-2xl flex flex-col items-center gap-6 text-center">
+              <div className="w-full max-w-xl bg-[#0e131f] border border-slate-800 rounded-2xl p-8 shadow-2xl flex flex-col items-center gap-6 text-center">
                 <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
                   <Loader2 size={28} className="animate-spin" />
                 </div>
@@ -762,7 +711,7 @@ export default function App() {
                     <span>{activeJob.progress.current_frame} / {activeJob.progress.total_frames} frames</span>
                     <span className="text-blue-400 font-bold">{activeJob.progress.percentage}%</span>
                     {activeJob.progress.fps_speed && (
-                      <span className="text-emerald-400">{activeJob.progress.fps_speed} FPS</span>
+                      <span className="text-emerald-400 font-bold">{activeJob.progress.fps_speed} FPS</span>
                     )}
                   </div>
                 </div>
@@ -775,26 +724,31 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              /* READY STATE: INTERACTIVE VIDEO FRAME + 1-CLICK REMOVE */
-              <div className="w-full max-w-3xl bg-[#0f1422] border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col gap-4">
-                {/* Header with Mode Tabs */}
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800/80">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400">
+              /* READY STATE: VIDEO INSPECTOR + CONTROLS + VIEWER */
+              <div className="w-full bg-[#0e131f] border border-slate-800/90 rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
+                {/* SOURCE MEDIA ANALYSIS CARD */}
+                <div className="p-3.5 bg-[#080c14] border border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400 shrink-0">
                       <FileVideo size={18} />
                     </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-white tracking-tight truncate max-w-xs">
-                        {videoMetadata.filename}
-                      </h3>
-                      <p className="text-[11px] font-mono text-slate-400">
-                        {videoMetadata.width}×{videoMetadata.height} • {videoMetadata.fps} FPS • {videoMetadata.duration.toFixed(1)}s
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-bold text-white truncate max-w-xs text-xs">
+                          {videoMetadata.filename}
+                        </h3>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/25 shrink-0 font-semibold">
+                          {videoMetadata.aspect_ratio || '16:9'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                        {videoMetadata.media_analysis?.summary_label || `${videoMetadata.width}×${videoMetadata.height} • ${videoMetadata.fps} FPS • ${videoMetadata.codec.toUpperCase()}`}
                       </p>
                     </div>
                   </div>
 
-                  {/* Mode Tabs */}
-                  <div className="flex items-center bg-[#090d16] p-1 rounded-xl border border-slate-800">
+                  {/* Mode Selector Tabs */}
+                  <div className="flex items-center bg-[#0d121d] p-1 rounded-xl border border-slate-800 shrink-0">
                     <button
                       onClick={switchToAutoGemini}
                       className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all ${
@@ -820,7 +774,88 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Status & Instructions */}
+                {/* OPTIONAL EXPANDABLE UPSCALE & CODEC PANEL */}
+                {showExportOptions && (
+                  <div className="p-4 bg-[#080c14] border border-indigo-900/40 rounded-xl space-y-3.5 text-xs">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                      <div className="flex items-center gap-2 text-indigo-300 font-bold">
+                        <Maximize2 size={14} />
+                        <span>Target Scaling, Quality & Codec Architecture (Single Final Encode)</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                        Output: {getTargetResolutionDisplay()}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {/* Resolution Picker */}
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">Target Resolution</label>
+                        <select
+                          value={settings.export_resolution}
+                          onChange={(e) => setSettings({ ...settings, export_resolution: e.target.value })}
+                          className="w-full bg-[#0d121d] text-xs text-slate-200 rounded-lg p-2 border border-slate-700 focus:outline-none focus:border-blue-500"
+                        >
+                          <option value="original">Original Source ({videoMetadata.width}×{videoMetadata.height})</option>
+                          <option value="720p">720p HD</option>
+                          <option value="1080p">1080p Full HD</option>
+                          <option value="1440p">1440p 2K Quad HD</option>
+                          <option value="2160p">2160p 4K UHD</option>
+                          <option value="1.5x">1.5× Crisp Upscale</option>
+                          <option value="2x">2.0× Direct Upscale</option>
+                        </select>
+                      </div>
+
+                      {/* Scaler & Crisp Sharpening */}
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">Scaler Algorithm</label>
+                        <select
+                          value={settings.export_scaler || 'lanczos'}
+                          onChange={(e) => setSettings({ ...settings, export_scaler: e.target.value as any })}
+                          className="w-full bg-[#0d121d] text-xs text-slate-200 rounded-lg p-2 border border-slate-700 focus:outline-none focus:border-blue-500"
+                        >
+                          <option value="lanczos">Lanczos (Superior Detail Retention)</option>
+                          <option value="spline36">Spline36 (Natural High-Frequency)</option>
+                          <option value="bicubic">Bicubic (Standard)</option>
+                        </select>
+                      </div>
+
+                      {/* Codec & Quality Tier */}
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">Codec & Quality</label>
+                        <select
+                          value={`${settings.export_codec || 'auto'}_${settings.export_quality_preset || 'high'}`}
+                          onChange={(e) => {
+                            const [c, q] = e.target.value.split('_');
+                            setSettings({ ...settings, export_codec: c, export_quality_preset: q as any });
+                          }}
+                          className="w-full bg-[#0d121d] text-xs text-slate-200 rounded-lg p-2 border border-slate-700 focus:outline-none focus:border-blue-500"
+                        >
+                          <option value="auto_high">Auto Apple Silicon H.264 (High Master)</option>
+                          <option value="auto_max">Auto Apple Silicon H.264 (Maximum Archive)</option>
+                          <option value="hevc_high">H.265 / HEVC (High Efficiency)</option>
+                          <option value="prores_high">Apple ProRes 422 HQ (Production Master)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Sharpening Toggle */}
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px]">
+                      <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settings.export_sharpen || false}
+                          onChange={(e) => setSettings({ ...settings, export_sharpen: e.target.checked })}
+                          className="accent-indigo-500 rounded"
+                        />
+                        <span>Apply Subtle Post-Scaler Unsharp Masking (+0.25)</span>
+                      </label>
+                      <span className="text-slate-400 font-mono">Lossless Audio Remux: Active</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* WATERMARK STRENGTH / TUNING BAR */}
                 {removalMode === 'auto_gemini' ? (
                   <div className="flex flex-col gap-2">
                     <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
@@ -836,7 +871,7 @@ export default function App() {
                     </div>
 
                     {/* Removal Strength / Alpha Tuning Slider */}
-                    <div className="px-3.5 py-2 bg-[#090d18] border border-blue-900/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="px-3.5 py-2.5 bg-[#080c14] border border-blue-900/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-2 text-slate-300 shrink-0">
                         <Sliders size={13} className="text-blue-400 shrink-0" />
                         <span className="font-semibold text-slate-200">Removal Strength:</span>
@@ -889,7 +924,7 @@ export default function App() {
                   <div className="px-3.5 py-2 bg-indigo-950/20 border border-indigo-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
                     <div className="flex items-center gap-2">
                       <MousePointer size={14} className="text-indigo-400 shrink-0" />
-                      <span>Click and drag on the video to select the unwanted area/title.</span>
+                      <span>Click and drag on the video to select the unwanted title or region.</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -907,7 +942,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Interactive Video Frame / Comparison Viewer */}
+                {/* INTERACTIVE VIDEO FRAME / COMPARISON VIEWER */}
                 <div
                   ref={videoContainerRef}
                   onMouseDown={removalMode === 'custom_manual' ? handleBoxMouseDown : undefined}
@@ -950,8 +985,8 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Scrubbable Timeline Bar */}
-                <div className="flex items-center gap-3 bg-[#0a0e17] p-2 rounded-xl border border-slate-800">
+                {/* SCRUBBABLE TIMELINE BAR */}
+                <div className="flex items-center gap-3 bg-[#080c14] p-2 rounded-xl border border-slate-800">
                   <button
                     onClick={() => setIsPlaying(!isPlaying)}
                     className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
@@ -973,7 +1008,7 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Big 1-Click Action Button */}
+                {/* BIG 1-CLICK ACTION BUTTON */}
                 <div className="pt-2 flex flex-col items-center gap-2.5">
                   <button
                     onClick={handleStartFullProcess}
@@ -993,7 +1028,7 @@ export default function App() {
 
                   <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
                     <ShieldCheck size={13} className="text-emerald-400" />
-                    <span>Hardware Accelerated VideoToolbox • Lossless Audio Preserved</span>
+                    <span>Single-Pass VideoToolbox Pipeline • Direct {settings.export_resolution !== 'original' ? settings.export_resolution.toUpperCase() : 'Source'} Scaler • Lossless Audio Preserved</span>
                   </p>
                 </div>
               </div>

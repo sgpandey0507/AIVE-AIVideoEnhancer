@@ -269,9 +269,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             </div>
 
-            {/* AI Provider */}
+            {/* Local Engine Selection */}
             <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-2">Reconstruction Engine</label>
+              <label className="text-xs font-semibold text-slate-300 block mb-2">Local Reconstruction Engine</label>
               <div className="space-y-1.5">
                 <label className="flex items-center gap-2 p-2 rounded-lg bg-dark-900 border border-dark-600 cursor-pointer hover:border-blue-500 transition-all">
                   <input
@@ -286,21 +286,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       <Sparkles size={13} className="text-amber-400" />
                       Gemini Reverse Alpha Blending
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Lossless inverse formula, 120+ FPS, 0 hallucination</span>
-                  </div>
-                </label>
-
-                <label className="flex items-center gap-2 p-2 rounded-lg bg-dark-900 border border-dark-600 cursor-pointer hover:border-blue-500 transition-all">
-                  <input
-                    type="radio"
-                    name="ai_provider"
-                    checked={settings.ai_provider === 'gemini' && !settings.is_gemini_watermark}
-                    onChange={() => onSettingsChange({ ...settings, ai_provider: 'gemini', is_gemini_watermark: false })}
-                    className="accent-blue-600"
-                  />
-                  <div className="flex-1">
-                    <span className="text-xs font-medium text-slate-200 block">Google Gemini Generative AI (3.1 Flash)</span>
-                    <span className="text-[10px] text-slate-500">Deep contextual inpainting for arbitrary objects</span>
+                    <span className="text-[10px] text-slate-400 block">Lossless mathematical inverse formula, 120+ FPS, 0 hallucinations</span>
                   </div>
                 </label>
 
@@ -313,8 +299,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     className="accent-blue-600"
                   />
                   <div className="flex-1">
-                    <span className="text-xs font-medium text-slate-200 block">Offline Local Only (OpenCV)</span>
-                    <span className="text-[10px] text-slate-500">100% offline classical inpainting</span>
+                    <span className="text-xs font-medium text-slate-200 block">Non-Gemini Multi-Frame Temporal + Inpainting</span>
+                    <span className="text-[10px] text-slate-500">Optical flow warp from adjacent frames + Navier-Stokes</span>
                   </div>
                 </label>
               </div>

@@ -3,8 +3,10 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from backend.config import FFMPEG_PATH, HAS_VIDEOTOOLBOX
+from backend.config import FFMPEG_PATH
 from backend.models.job_models import VideoMetadata
+from backend.services.video_resolution_policy import VideoResolutionPolicy
+from backend.services.quality_presets import QualityPresetEngine
 
 logger = logging.getLogger("export_service")
 
@@ -16,26 +18,42 @@ class ExportService:
         output_path: Path,
         metadata: VideoMetadata,
         resolution: str = "original",
+        scaler: str = "lanczos",
+        sharpen: bool = False,
+        sharpen_strength: float = 0.25,
         codec: Optional[str] = None,
+        quality_preset: str = "high",
+        crf: Optional[int] = None,
         start_frame: int = 0,
         frame_pattern: str = "frame_%06d.png"
     ) -> Path:
         """
-        Reassembles processed frames into MP4 with original audio remuxed.
+        Reassembles processed frames into final video with deterministic scaling,
+        quality preset encoding, and lossless audio preservation.
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         input_pattern = str(frames_dir / frame_pattern)
 
-        # Determine target resolution filter
-        scale_filter = []
-        if resolution == "1080p":
-            scale_filter = ["-vf", "scale=-2:1080"]
-        elif resolution == "720p":
-            scale_filter = ["-vf", "scale=-2:720"]
+        # Calculate target dimensions
+        target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
+            metadata.width, metadata.height, resolution
+        )
 
-        # Determine encoder
-        if codec is None:
-            codec = "h264_videotoolbox" if HAS_VIDEOTOOLBOX else "libx264"
+        # Build in-flight video filter chain
+        vf_chain = VideoResolutionPolicy.build_video_filter_chain(
+            metadata.width, metadata.height, target_w, target_h, scaler, sharpen, sharpen_strength
+        )
+
+        # Build encoder arguments
+        encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+            codec_choice=codec or "auto",
+            preset_choice=quality_preset or "high",
+            width=target_w,
+            height=target_h,
+            fps=metadata.fps,
+            crf_override=crf,
+            color_metadata=metadata.color
+        )
 
         # Check if original video has audio streams
         has_audio = len(metadata.audio_streams) > 0
@@ -49,37 +67,23 @@ class ExportService:
         ]
 
         if has_audio:
-            # Add original video as audio input
             if start_frame > 0:
                 ss = start_frame / metadata.fps
                 cmd.extend(["-ss", str(ss), "-i", str(original_video_path)])
             else:
                 cmd.extend(["-i", str(original_video_path)])
 
-        # Video encoding settings
-        if codec == "h264_videotoolbox":
-            cmd.extend([
-                "-c:v", "h264_videotoolbox",
-                "-b:v", "12M",
-                "-pix_fmt", "yuv420p",
-            ])
-        else:
-            cmd.extend([
-                "-c:v", "libx264",
-                "-crf", "18",
-                "-preset", "medium",
-                "-pix_fmt", "yuv420p",
-            ])
+        if vf_chain:
+            cmd.extend(["-vf", vf_chain])
 
-        if scale_filter:
-            cmd.extend(scale_filter)
+        cmd.extend(encoder_args)
 
         if has_audio:
-            # Map video from input 0 and audio from input 1
             cmd.extend([
                 "-map", "0:v:0",
                 "-map", "1:a:0?",
                 "-c:a", "copy",
+                "-avoid_negative_ts", "make_zero",
                 "-shortest"
             ])
         else:
@@ -89,12 +93,11 @@ class ExportService:
 
         cmd.append(str(output_path))
 
-        logger.info(f"Reassembling video: {' '.join(cmd)}")
+        logger.info(f"Exporting video: {' '.join(cmd)}")
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         if res.returncode != 0:
-            logger.warning(f"Primary export with audio copy failed: {res.stderr}. Retrying with AAC audio re-encode...")
-            # Fallback if audio copy failed (e.g. incompatible stream or container mismatch)
+            logger.warning(f"Primary export with audio copy failed: {res.stderr}. Retrying with audio stream fallback...")
             if has_audio:
                 fallback_cmd = [
                     FFMPEG_PATH, "-y",
@@ -102,16 +105,19 @@ class ExportService:
                     "-start_number", str(start_frame),
                     "-i", input_pattern,
                     "-i", str(original_video_path),
-                    "-c:v", "libx264",
-                    "-crf", "18",
-                    "-pix_fmt", "yuv420p",
+                ]
+                if vf_chain:
+                    fallback_cmd.extend(["-vf", vf_chain])
+                fallback_cmd.extend(encoder_args)
+                fallback_cmd.extend([
                     "-map", "0:v:0",
                     "-map", "1:a:0?",
                     "-c:a", "aac",
                     "-b:a", "192k",
+                    "-avoid_negative_ts", "make_zero",
                     "-shortest",
                     str(output_path)
-                ]
+                ])
                 res2 = subprocess.run(fallback_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if res2.returncode != 0:
                     raise RuntimeError(f"Export reassembly failed: {res2.stderr}")
@@ -122,4 +128,3 @@ class ExportService:
             raise RuntimeError("Export failed: Output file not created or empty")
 
         return output_path
-

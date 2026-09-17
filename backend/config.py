@@ -19,11 +19,10 @@ OUTPUT_DIR: Path = Path(os.getenv("OUTPUT_DIR", BASE_DIR / "output")).resolve()
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# AI Settings
-GEMINI_API_KEY: Optional[str] = os.getenv("GEMINI_API_KEY")
-AI_PROVIDER: str = os.getenv("AI_PROVIDER", "gemini")
-MAX_PARALLEL_AI_REQUESTS: int = int(os.getenv("MAX_PARALLEL_AI_REQUESTS", "2"))
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-image")
+# Local Engine Settings
+APP_NAME: str = "Midyim Gemini Watermark Remover"
+APP_VERSION: str = "2.0.0"
+ENGINE_MODE: str = "100% Local Non-AI"
 
 # Detect FFmpeg & FFprobe
 def _find_binary(name: str) -> str:

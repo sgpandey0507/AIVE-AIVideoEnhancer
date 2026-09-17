@@ -10,7 +10,6 @@ from backend.models.job_models import ProcessingSettings, JobManifest, MaskGeome
 from backend.services.mask_service import MaskService
 from backend.services.scene_detector import SceneDetector
 from backend.services.temporal_service import TemporalRecoveryService
-from backend.services.gemini_provider import GeminiProvider
 from backend.services.local_provider import LocalInpaintProvider
 from backend.services.reverse_alpha_remover import reverse_alpha_remover
 
@@ -19,8 +18,7 @@ logger = logging.getLogger("inpainting_service")
 class InpaintingPipeline:
     def __init__(self, settings: ProcessingSettings):
         self.settings = settings
-        self.gemini_provider = GeminiProvider() if settings.ai_provider == "gemini" else None
-        self.local_provider = LocalInpaintProvider(method="telea")
+        self.local_provider = LocalInpaintProvider(method="telea" if settings.quality_mode == "FAST" else "ns")
 
     async def process_frame(
         self,
@@ -110,31 +108,13 @@ class InpaintingPipeline:
             if not np.any(working_mask):
                 method_used = "temporal_warp"
 
-        # 3. If hole remains, resolve via Classical or AI
+        # 3. If hole remains, resolve via deterministic local inpainting
         if np.any(working_mask):
             crop_f = working_frame[y:y + bh, x:x + bw]
             crop_m = working_mask[y:y + bh, x:x + bw]
 
-            # Check if region is small or FAST mode is active
-            remaining_hole_area = np.count_nonzero(crop_m)
-            use_classical = (
-                self.settings.quality_mode == "FAST"
-                or self.settings.ai_provider == "local_classical"
-                or remaining_hole_area < 250
-                or self.gemini_provider is None
-            )
-
-            if use_classical:
-                reconstructed_crop = self.local_provider.inpaint(crop_f, crop_m)
-                method_used = "classical"
-            else:
-                try:
-                    reconstructed_crop = await self.gemini_provider.inpaint_crop_async(crop_f, crop_m)
-                    method_used = "gemini_ai"
-                except Exception as e:
-                    logger.warning(f"AI inpainting failed for frame {frame_idx}: {e}. Falling back to classical.")
-                    reconstructed_crop = self.local_provider.inpaint(crop_f, crop_m)
-                    method_used = "classical_fallback"
+            reconstructed_crop = self.local_provider.inpaint(crop_f, crop_m)
+            method_used = "classical_ns" if self.settings.quality_mode != "FAST" else "classical_telea"
 
             # 4. Strict Original Frame Compositing
             # CRITICAL RULE: Non-masked pixels MUST come from untouched original frame

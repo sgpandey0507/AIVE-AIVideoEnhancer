@@ -11,13 +11,15 @@ from typing import Dict, Optional, List
 import cv2
 import numpy as np
 
-from backend.config import TEMP_DIR, OUTPUT_DIR, GEMINI_API_KEY, HAS_VIDEOTOOLBOX, FFMPEG_PATH
+from backend.config import TEMP_DIR, OUTPUT_DIR, HAS_VIDEOTOOLBOX, FFMPEG_PATH
 from backend.models.job_models import (
     JobManifest, JobProgress, ProcessingSettings, MaskGeometry,
     VideoMetadata, EstimationResponse, PreviewRequest
 )
 from backend.services.reverse_alpha_remover import reverse_alpha_remover
 from backend.services.video_service import VideoService
+from backend.services.video_resolution_policy import VideoResolutionPolicy
+from backend.services.quality_presets import QualityPresetEngine
 from backend.services.frame_extractor import FrameExtractor
 from backend.services.mask_service import MaskService
 from backend.services.scene_detector import SceneDetector
@@ -25,6 +27,7 @@ from backend.services.tracking_service import TrackingService
 from backend.services.template_detector import TemplateDetector
 from backend.services.inpainting_service import InpaintingPipeline
 from backend.services.export_service import ExportService
+from backend.services.temporal_service import TemporalRecoveryService
 
 logger = logging.getLogger("job_manager")
 
@@ -327,6 +330,34 @@ class JobManager:
             target_frames = max(1, end_f - start_f + 1)
             manifest.progress.total_frames = target_frames
 
+            # Calculate target resolution and scaling filters
+            target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
+                w, h,
+                target_preset=settings.export_resolution,
+                custom_width=settings.export_width,
+                custom_height=settings.export_height
+            )
+
+            vf_chain = VideoResolutionPolicy.build_video_filter_chain(
+                w, h,
+                target_width=target_w,
+                target_height=target_h,
+                scaler=settings.export_scaler or "lanczos",
+                sharpen=settings.export_sharpen,
+                sharpen_strength=settings.sharpen_strength or 0.25
+            )
+
+            # Build encoder args
+            encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
+                codec_choice=settings.export_codec or "auto",
+                preset_choice=settings.export_quality_preset or "high",
+                width=target_w,
+                height=target_h,
+                fps=fps,
+                crf_override=settings.export_crf,
+                color_metadata=video_metadata.color
+            )
+
             # Determine watermark position
             pos = None
             if geometry.rect:
@@ -340,7 +371,6 @@ class JobManager:
                 }
 
             # Spawn hardware accelerated FFmpeg encoder pipe
-            codec = "h264_videotoolbox" if HAS_VIDEOTOOLBOX else "libx264"
             ffmpeg_cmd = [
                 FFMPEG_PATH,
                 "-y",
@@ -350,13 +380,11 @@ class JobManager:
                 "-pix_fmt", "bgr24",
                 "-r", str(fps),
                 "-i", "-",
-                "-c:v", codec,
-                "-pix_fmt", "yuv420p",
             ]
-            if codec == "h264_videotoolbox":
-                ffmpeg_cmd.extend(["-b:v", "14M", "-allow_sw", "1"])
-            else:
-                ffmpeg_cmd.extend(["-crf", "17", "-preset", "fast"])
+            if vf_chain:
+                ffmpeg_cmd.extend(["-vf", vf_chain])
+
+            ffmpeg_cmd.extend(encoder_args)
             ffmpeg_cmd.append(str(temp_video))
 
             logger.info(f"Streaming reverse alpha into: {' '.join(ffmpeg_cmd)}")
@@ -364,6 +392,8 @@ class JobManager:
 
             frame_idx = 0
             processed_count = 0
+            prev_gray_small = None
+            prev_cleaned_roi = None
 
             try:
                 while cap.isOpened():
@@ -387,12 +417,35 @@ class JobManager:
                         self.save_manifest(manifest)
                         return
 
+                    # Fast scene cut detection for motion-gated temporal stabilization
+                    gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
+                    is_cut = False
+                    if prev_gray_small is not None:
+                        diff = np.mean(np.abs(gray_small.astype(np.float32) - prev_gray_small.astype(np.float32)))
+                        if diff > 35.0:
+                            is_cut = True
+                            prev_cleaned_roi = None
+                    prev_gray_small = gray_small
+
                     # Fast vectorized Reverse Alpha removal
                     cleaned, pos = reverse_alpha_remover.remove_watermark_from_frame(
                         frame=frame,
                         position=pos,
                         alpha_gain=settings.reverse_alpha_gain
                     )
+
+                    # Motion-gated temporal stabilization across consecutive frames
+                    if not is_cut and prev_cleaned_roi is not None and pos:
+                        rx, ry, rw, rh = pos["x"], pos["y"], pos["width"], pos["height"]
+                        if rx + rw <= w and ry + rh <= h and prev_cleaned_roi.shape == (rh, rw, 3):
+                            # Subtle 5% blend inside watermark ROI eliminates codec noise
+                            smoothed_roi = cv2.addWeighted(cleaned[ry:ry+rh, rx:rx+rw], 0.95, prev_cleaned_roi, 0.05, 0)
+                            cleaned[ry:ry+rh, rx:rx+rw] = smoothed_roi
+
+                    if pos:
+                        rx, ry, rw, rh = pos["x"], pos["y"], pos["width"], pos["height"]
+                        if rx + rw <= w and ry + rh <= h:
+                            prev_cleaned_roi = cleaned[ry:ry+rh, rx:rx+rw].copy()
 
                     proc.stdin.write(cleaned.tobytes())
 
@@ -423,25 +476,46 @@ class JobManager:
                     proc.stdin.close()
                 proc.wait()
 
-            # Stage: Audio Remuxing
+            # Stage: Lossless Audio Remuxing
             manifest.status = "encoding"
             manifest.progress.stage = "encoding"
-            manifest.progress.message = "Remuxing original audio..."
+            manifest.progress.message = "Remuxing original audio stream losslessly..."
             self.save_manifest(manifest)
 
-            # Copy audio stream losslessly
-            remux_cmd = [
-                FFMPEG_PATH, "-y",
-                "-i", str(temp_video),
-                "-i", str(input_path),
-                "-map", "0:v:0",
-                "-map", "1:a:0?",
-                "-c:v", "copy",
-                "-c:a", "copy",
-                "-shortest",
-                str(final_output)
-            ]
-            await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # Copy audio stream losslessly with DTS/PTS sync
+            has_audio = len(video_metadata.audio_streams) > 0
+            if has_audio:
+                remux_cmd = [
+                    FFMPEG_PATH, "-y",
+                    "-i", str(temp_video),
+                    "-i", str(input_path),
+                    "-map", "0:v:0",
+                    "-map", "1:a:0?",
+                    "-c:v", "copy",
+                    "-c:a", "copy",
+                    "-avoid_negative_ts", "make_zero",
+                    "-shortest",
+                    str(final_output)
+                ]
+                res = await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if not final_output.exists() or final_output.stat().st_size < 100:
+                    # Fallback if container mismatch
+                    remux_fallback = [
+                        FFMPEG_PATH, "-y",
+                        "-i", str(temp_video),
+                        "-i", str(input_path),
+                        "-map", "0:v:0",
+                        "-map", "1:a:0?",
+                        "-c:v", "copy",
+                        "-c:a", "aac",
+                        "-b:a", "192k",
+                        "-avoid_negative_ts", "make_zero",
+                        "-shortest",
+                        str(final_output)
+                    ]
+                    await asyncio.to_thread(subprocess.run, remux_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                shutil.copy(str(temp_video), str(final_output))
 
             if not final_output.exists() or final_output.stat().st_size < 100:
                 shutil.copy(str(temp_video), str(final_output))
@@ -640,7 +714,12 @@ class JobManager:
                 output_path=final_output,
                 metadata=video_metadata,
                 resolution=settings.export_resolution,
+                scaler=settings.export_scaler or "lanczos",
+                sharpen=settings.export_sharpen,
+                sharpen_strength=settings.sharpen_strength or 0.25,
                 codec=settings.export_codec,
+                quality_preset=settings.export_quality_preset or "high",
+                crf=settings.export_crf,
                 start_frame=start_f
             )
 

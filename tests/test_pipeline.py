@@ -173,13 +173,19 @@ def test_strict_non_mask_pixel_preservation():
 def test_job_estimation(test_video_path):
     meta = VideoService.probe_video(test_video_path, "test_vid_est")
     geom = MaskGeometry(type="rect", rect=RectSelection(x=10, y=10, width=50, height=20))
-    settings = ProcessingSettings(quality_mode="BALANCED", ai_provider="gemini", object_type="STATIC")
+    
+    # Test classical non-Gemini mode
+    settings_classical = ProcessingSettings(quality_mode="BALANCED", ai_provider="local_classical", is_gemini_watermark=False, object_type="STATIC")
+    est_classical = job_manager.estimate_job(meta, geom, settings_classical)
+    assert est_classical.total_frames == meta.total_frames
+    assert est_classical.frames_likely_temporal > 0
+    assert len(est_classical.notes) >= 2
 
-    est = job_manager.estimate_job(meta, geom, settings)
-    assert est.total_frames == meta.total_frames
-    assert est.frames_likely_temporal > 0
-    assert est.estimated_api_calls >= 0
-    assert len(est.notes) >= 2
+    # Test reverse alpha Gemini mode
+    settings_gemini = ProcessingSettings(quality_mode="BALANCED", ai_provider="reverse_alpha", is_gemini_watermark=True)
+    est_gemini = job_manager.estimate_job(meta, geom, settings_gemini)
+    assert est_gemini.frames_likely_reverse_alpha == meta.total_frames
+    assert est_gemini.estimated_api_calls == 0
 
 def test_job_manifest_save_and_load():
     job_id = "test_manifest_123"

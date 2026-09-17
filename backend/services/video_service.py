@@ -5,17 +5,61 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List, Tuple
 
 from backend.config import FFPROBE_PATH, TEMP_DIR
-from backend.models.job_models import VideoMetadata, AudioStreamInfo
+from backend.models.job_models import (
+    VideoMetadata, AudioStreamInfo, ColorMetadata,
+    VideoStreamDetailedInfo, AudioStreamDetailedInfo, MediaAnalysis
+)
 
 logger = logging.getLogger("video_service")
 
 class VideoService:
     @staticmethod
+    def _parse_aspect_ratio(w: int, h: int, dar_str: Optional[str] = None) -> Tuple[str, str]:
+        """
+        Returns (display_aspect_ratio_str, aspect_ratio_category)
+        Categories: 16:9, 9:16, 1:1, 4:3, 21:9, Custom
+        """
+        if w <= 0 or h <= 0:
+            return ("16:9", "16:9")
+
+        ratio = w / float(h)
+
+        if abs(ratio - (16.0 / 9.0)) < 0.05:
+            return ("16:9", "16:9")
+        elif abs(ratio - (9.0 / 16.0)) < 0.05:
+            return ("9:16", "9:16")
+        elif abs(ratio - 1.0) < 0.05:
+            return ("1:1", "1:1")
+        elif abs(ratio - (4.0 / 3.0)) < 0.05:
+            return ("4:3", "4:3")
+        elif abs(ratio - (3.0 / 4.0)) < 0.05:
+            return ("3:4", "3:4")
+        elif abs(ratio - (21.0 / 9.0)) < 0.10 or abs(ratio - 2.39) < 0.10 or abs(ratio - 2.35) < 0.10:
+            return ("21:9", "21:9")
+        else:
+            # Simplify GCD
+            gcd_val = math.gcd(w, h)
+            simplified = f"{w // gcd_val}:{h // gcd_val}" if gcd_val > 1 else f"{w}:{h}"
+            return (simplified, "Custom")
+
+    @staticmethod
+    def _parse_fps(fps_str: Optional[str]) -> float:
+        if not fps_str:
+            return 30.0
+        try:
+            if "/" in fps_str:
+                num, den = fps_str.split("/")
+                return float(num) / float(den) if float(den) != 0 else 30.0
+            return float(fps_str)
+        except Exception:
+            return 30.0
+
+    @staticmethod
     def probe_video(file_path: Path, video_id: str) -> VideoMetadata:
-        """Analyzes video file using ffprobe and extracts comprehensive metadata."""
+        """Analyzes video file using ffprobe and extracts comprehensive media and color metadata."""
         if not file_path.exists():
             raise FileNotFoundError(f"Video file not found: {file_path}")
 
@@ -36,89 +80,197 @@ class VideoService:
         streams = data.get("streams", [])
         format_info = data.get("format", {})
 
-        video_stream = None
-        audio_streams = []
+        video_stream_raw = None
+        audio_streams_raw = []
 
         for s in streams:
             codec_type = s.get("codec_type")
-            if codec_type == "video" and video_stream is None:
-                video_stream = s
+            if codec_type == "video" and video_stream_raw is None:
+                video_stream_raw = s
             elif codec_type == "audio":
-                audio_streams.append(
-                    AudioStreamInfo(
-                        index=s.get("index", 0),
-                        codec_name=s.get("codec_name", "unknown"),
-                        channels=s.get("channels"),
-                        sample_rate=int(s.get("sample_rate", 0)) if s.get("sample_rate") else None,
-                        bit_rate=int(s.get("bit_rate", 0)) if s.get("bit_rate") else None,
-                    )
-                )
+                audio_streams_raw.append(s)
 
-        if not video_stream:
+        if not video_stream_raw:
             raise ValueError(f"No video stream found in file: {file_path}")
 
-        # Parse FPS
-        fps_str = video_stream.get("r_frame_rate", "30/1")
-        if "/" in fps_str:
-            num, den = fps_str.split("/")
-            fps = float(num) / float(den) if float(den) != 0 else 30.0
-        else:
-            fps = float(fps_str) if fps_str else 30.0
+        # Dimensions
+        width = int(video_stream_raw.get("width", 0))
+        height = int(video_stream_raw.get("height", 0))
 
-        if fps <= 0 or math.isnan(fps):
-            fps = 30.0
+        # FPS & VFR Detection
+        r_fps_str = video_stream_raw.get("r_frame_rate", "30/1")
+        avg_fps_str = video_stream_raw.get("avg_frame_rate", "30/1")
+        r_fps = VideoService._parse_fps(r_fps_str)
+        avg_fps = VideoService._parse_fps(avg_fps_str)
+        fps = avg_fps if avg_fps > 0 else (r_fps if r_fps > 0 else 30.0)
+        is_vfr = abs(r_fps - avg_fps) > 0.05 and avg_fps > 0 and r_fps > 0
 
-        # Parse Dimensions
-        width = int(video_stream.get("width", 0))
-        height = int(video_stream.get("height", 0))
-
-        # Parse Duration
-        duration_val = video_stream.get("duration") or format_info.get("duration")
+        # Duration & Total Frames
+        duration_val = video_stream_raw.get("duration") or format_info.get("duration")
         duration = float(duration_val) if duration_val else 0.0
 
-        # Parse Total Frames
-        nb_frames = video_stream.get("nb_frames")
-        if nb_frames and nb_frames.isdigit() and int(nb_frames) > 0:
+        nb_frames = video_stream_raw.get("nb_frames")
+        if nb_frames and str(nb_frames).isdigit() and int(nb_frames) > 0:
             total_frames = int(nb_frames)
         elif duration > 0:
             total_frames = int(round(duration * fps))
         else:
             total_frames = 0
 
-        # Parse Rotation
+        # Rotation
         rotation = 0
-        tags = video_stream.get("tags", {})
+        tags = video_stream_raw.get("tags", {})
         if "rotate" in tags:
             try:
                 rotation = int(tags["rotate"])
             except ValueError:
                 rotation = 0
-        for side_data in video_stream.get("side_data_list", []):
+        for side_data in video_stream_raw.get("side_data_list", []):
             if "rotation" in side_data:
                 try:
                     rotation = int(side_data["rotation"])
                 except ValueError:
                     pass
 
-        # Parse Pixel Format & Codec
-        pixel_format = video_stream.get("pix_fmt", "yuv420p")
-        codec = video_stream.get("codec_name", "unknown")
+        # Pixel format and bit depth
+        pixel_format = video_stream_raw.get("pix_fmt", "yuv420p")
+        bit_depth = 8
+        if "10" in pixel_format or "p10" in pixel_format:
+            bit_depth = 10
+        elif "12" in pixel_format or "p12" in pixel_format:
+            bit_depth = 12
+        elif video_stream_raw.get("bits_per_raw_sample"):
+            try:
+                bit_depth = int(video_stream_raw["bits_per_raw_sample"])
+            except ValueError:
+                bit_depth = 8
+
+        # Color characteristics
+        color_space = video_stream_raw.get("color_space") or "bt709"
+        color_primaries = video_stream_raw.get("color_primaries") or "bt709"
+        color_transfer = video_stream_raw.get("color_transfer") or video_stream_raw.get("color_trc") or "bt709"
+        matrix_coefficients = video_stream_raw.get("matrix_coefficients") or "bt709"
+        color_range = video_stream_raw.get("color_range") or "tv"
+
+        # HDR Detection
+        hdr_format = "SDR"
+        if color_transfer in ["smpte2084", "arib-std-b67"] or color_primaries == "bt2020":
+            if color_transfer == "arib-std-b67":
+                hdr_format = "HLG"
+            elif color_transfer == "smpte2084":
+                hdr_format = "HDR10"
+            else:
+                hdr_format = "HDR"
+        for sd in video_stream_raw.get("side_data_list", []):
+            if "DOVI" in str(sd) or "Dolby Vision" in str(sd):
+                hdr_format = "Dolby Vision"
+                break
+
+        color_meta = ColorMetadata(
+            color_space=color_space,
+            color_primaries=color_primaries,
+            color_transfer=color_transfer,
+            matrix_coefficients=matrix_coefficients,
+            color_range="pc" if color_range in ["pc", "full", "jpeg"] else "tv",
+            bit_depth=bit_depth,
+            chroma_subsampling=pixel_format,
+            hdr_format=hdr_format
+        )
+
+        dar_str, aspect_category = VideoService._parse_aspect_ratio(width, height, video_stream_raw.get("display_aspect_ratio"))
+
+        # Detailed Video Stream Info
+        v_detailed = VideoStreamDetailedInfo(
+            index=int(video_stream_raw.get("index", 0)),
+            codec_name=video_stream_raw.get("codec_name", "h264"),
+            codec_long_name=video_stream_raw.get("codec_long_name"),
+            profile=video_stream_raw.get("profile"),
+            level=int(video_stream_raw["level"]) if "level" in video_stream_raw and str(video_stream_raw["level"]).isdigit() else None,
+            width=width,
+            height=height,
+            display_aspect_ratio=dar_str,
+            sample_aspect_ratio=video_stream_raw.get("sample_aspect_ratio", "1:1"),
+            fps=round(fps, 3),
+            r_frame_rate=r_fps_str,
+            avg_frame_rate=avg_fps_str,
+            is_vfr=is_vfr,
+            bit_rate=int(video_stream_raw["bit_rate"]) if "bit_rate" in video_stream_raw and str(video_stream_raw["bit_rate"]).isdigit() else None,
+            total_frames=total_frames,
+            color=color_meta,
+        )
+
+        # Detailed Audio Streams Info
+        audio_streams_detailed = []
+        audio_streams_legacy = []
+
+        for a_raw in audio_streams_raw:
+            a_idx = int(a_raw.get("index", 1))
+            a_codec = a_raw.get("codec_name", "aac")
+            a_channels = int(a_raw.get("channels", 2)) if a_raw.get("channels") else None
+            a_layout = a_raw.get("channel_layout", "stereo")
+            a_sr = int(a_raw.get("sample_rate", 48000)) if a_raw.get("sample_rate") else None
+            a_br = int(a_raw.get("bit_rate", 0)) if a_raw.get("bit_rate") and str(a_raw["bit_rate"]).isdigit() else None
+            a_dur = float(a_raw.get("duration", duration)) if a_raw.get("duration") else duration
+
+            audio_streams_detailed.append(
+                AudioStreamDetailedInfo(
+                    index=a_idx,
+                    codec_name=a_codec,
+                    codec_long_name=a_raw.get("codec_long_name"),
+                    channels=a_channels,
+                    channel_layout=a_layout,
+                    sample_rate=a_sr,
+                    bit_rate=a_br,
+                    duration=a_dur
+                )
+            )
+            audio_streams_legacy.append(
+                AudioStreamInfo(
+                    index=a_idx,
+                    codec_name=a_codec,
+                    channels=a_channels,
+                    sample_rate=a_sr,
+                    bit_rate=a_br
+                )
+            )
+
+        # File size
         size_bytes = int(format_info.get("size", file_path.stat().st_size))
+
+        # Media summary label
+        audio_summary = f"{audio_streams_detailed[0].codec_name.upper()} {audio_streams_detailed[0].channel_layout or ''}" if audio_streams_detailed else "No Audio"
+        rate_mode = "VFR" if is_vfr else "CFR"
+        summary_label = f"{width}×{height} ({aspect_category}) • {fps:.2f} FPS {rate_mode} • {v_detailed.codec_name.upper()} • {hdr_format} ({color_meta.bit_depth}-bit) • {audio_summary}"
+
+        media_analysis = MediaAnalysis(
+            format_name=format_info.get("format_name", "mp4"),
+            format_long_name=format_info.get("format_long_name"),
+            file_size_bytes=size_bytes,
+            duration_sec=round(duration, 3),
+            bit_rate=int(format_info.get("bit_rate", 0)) if format_info.get("bit_rate") else None,
+            video_stream=v_detailed,
+            audio_streams=audio_streams_detailed,
+            aspect_ratio_category=aspect_category,
+            summary_label=summary_label
+        )
 
         return VideoMetadata(
             video_id=video_id,
             filename=file_path.name,
             file_path=str(file_path),
-            codec=codec,
+            codec=v_detailed.codec_name,
             width=width,
             height=height,
             fps=round(fps, 3),
             duration=round(duration, 3),
             total_frames=total_frames,
-            audio_streams=audio_streams,
+            audio_streams=audio_streams_legacy,
             rotation=rotation,
             pixel_format=pixel_format,
             size_bytes=size_bytes,
+            aspect_ratio=aspect_category,
+            color=color_meta,
+            media_analysis=media_analysis
         )
 
     @staticmethod
@@ -127,4 +279,3 @@ class VideoService:
         total, used, free = shutil.disk_usage(target_dir)
         free_mb = free / (1024 * 1024)
         return free_mb >= required_mb
-

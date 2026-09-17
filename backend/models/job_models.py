@@ -1,6 +1,55 @@
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 
+class ColorMetadata(BaseModel):
+    color_space: Optional[str] = "bt709"
+    color_primaries: Optional[str] = "bt709"
+    color_transfer: Optional[str] = "bt709"
+    matrix_coefficients: Optional[str] = "bt709"
+    color_range: Optional[str] = "tv"  # 'tv' (limited 16-235) or 'pc' (full 0-255)
+    bit_depth: int = 8
+    chroma_subsampling: str = "yuv420p"
+    hdr_format: str = "SDR"  # 'SDR', 'HDR10', 'HLG', 'Dolby Vision'
+
+class VideoStreamDetailedInfo(BaseModel):
+    index: int = 0
+    codec_name: str = "h264"
+    codec_long_name: Optional[str] = None
+    profile: Optional[str] = "High"
+    level: Optional[int] = None
+    width: int = 1920
+    height: int = 1080
+    display_aspect_ratio: Optional[str] = "16:9"
+    sample_aspect_ratio: Optional[str] = "1:1"
+    fps: float = 30.0
+    r_frame_rate: Optional[str] = "30/1"
+    avg_frame_rate: Optional[str] = "30/1"
+    is_vfr: bool = False
+    bit_rate: Optional[int] = None
+    total_frames: int = 0
+    color: ColorMetadata = Field(default_factory=ColorMetadata)
+
+class AudioStreamDetailedInfo(BaseModel):
+    index: int = 1
+    codec_name: str = "aac"
+    codec_long_name: Optional[str] = None
+    channels: Optional[int] = 2
+    channel_layout: Optional[str] = "stereo"
+    sample_rate: Optional[int] = 48000
+    bit_rate: Optional[int] = None
+    duration: Optional[float] = None
+
+class MediaAnalysis(BaseModel):
+    format_name: str = "mov,mp4,m4a,3gp,3g2,mj2"
+    format_long_name: Optional[str] = "QuickTime / MOV"
+    file_size_bytes: int = 0
+    duration_sec: float = 0.0
+    bit_rate: Optional[int] = None
+    video_stream: Optional[VideoStreamDetailedInfo] = None
+    audio_streams: List[AudioStreamDetailedInfo] = []
+    aspect_ratio_category: str = "16:9"  # '16:9', '9:16', '1:1', '4:3', '21:9', 'Custom'
+    summary_label: str = ""
+
 class AudioStreamInfo(BaseModel):
     index: int
     codec_name: str
@@ -22,6 +71,9 @@ class VideoMetadata(BaseModel):
     rotation: int = 0
     pixel_format: str = "yuv420p"
     size_bytes: int = 0
+    aspect_ratio: Optional[str] = "16:9"
+    color: Optional[ColorMetadata] = None
+    media_analysis: Optional[MediaAnalysis] = None
 
 class RectSelection(BaseModel):
     x: float
@@ -49,15 +101,23 @@ class MaskGeometry(BaseModel):
 class ProcessingSettings(BaseModel):
     quality_mode: str = "BALANCED"  # FAST, BALANCED, HIGH_QUALITY
     object_type: str = "STATIC"      # STATIC, MOVING, SEMI_TRANSPARENT
-    ai_provider: str = "gemini"      # gemini, reverse_alpha, local_classical, local_model
-    is_gemini_watermark: bool = False
+    ai_provider: str = "reverse_alpha"  # reverse_alpha, local_classical
+    is_gemini_watermark: bool = True
     reverse_alpha_gain: float = 1.0
     reverse_alpha_profile: Optional[str] = "auto"
+    apply_footprint_polish: bool = True
     crop_padding_ratio: float = 0.5  # 0.25 to 1.0
     temporal_recovery_window: int = 20  # search window frames
-    max_parallel_ai_requests: int = 2
-    export_resolution: str = "original"  # original, 1080p, 720p
-    export_codec: Optional[str] = None
+    export_resolution: str = "original"  # original, 720p, 1080p, 1440p, 2160p, 4k, 8k, custom
+    export_width: Optional[int] = None
+    export_height: Optional[int] = None
+    export_scaler: str = "lanczos"  # lanczos, spline36, bicubic, bilinear
+    export_sharpen: bool = False
+    sharpen_strength: float = 0.25
+    export_codec: Optional[str] = None  # h264, hevc, prores, auto
+    export_quality_preset: str = "high"  # standard, high, max, near_lossless
+    export_crf: Optional[int] = None
+    preserve_audio: bool = True
     start_frame: int = 0
     end_frame: Optional[int] = None
 

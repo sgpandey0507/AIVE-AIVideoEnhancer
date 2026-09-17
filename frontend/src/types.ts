@@ -1,3 +1,56 @@
+export interface ColorMetadata {
+  color_space?: string;
+  color_primaries?: string;
+  color_transfer?: string;
+  matrix_coefficients?: string;
+  color_range?: string;
+  bit_depth: number;
+  chroma_subsampling: string;
+  hdr_format: string;
+}
+
+export interface VideoStreamDetailedInfo {
+  index: number;
+  codec_name: string;
+  codec_long_name?: string;
+  profile?: string;
+  level?: number;
+  width: number;
+  height: number;
+  display_aspect_ratio?: string;
+  sample_aspect_ratio?: string;
+  fps: number;
+  r_frame_rate?: string;
+  avg_frame_rate?: string;
+  is_vfr: boolean;
+  bit_rate?: number;
+  total_frames: number;
+  color: ColorMetadata;
+}
+
+export interface AudioStreamDetailedInfo {
+  index: number;
+  codec_name: string;
+  codec_long_name?: string;
+  channels?: number;
+  channel_layout?: string;
+  sample_rate?: number;
+  bit_rate?: number;
+  duration?: number;
+}
+
+export interface MediaAnalysis {
+  format_name: string;
+  format_long_name?: string;
+  file_size_bytes: number;
+  duration_sec: number;
+  bit_rate?: number;
+  video_stream?: VideoStreamDetailedInfo;
+  audio_streams: AudioStreamDetailedInfo[];
+  aspect_ratio_category: string;
+  summary_label: string;
+}
+
 export interface AudioStreamInfo {
   index: number;
   codec_name: string;
@@ -20,6 +73,9 @@ export interface VideoMetadata {
   rotation: number;
   pixel_format: string;
   size_bytes: number;
+  aspect_ratio?: string;
+  color?: ColorMetadata;
+  media_analysis?: MediaAnalysis;
 }
 
 export interface RectSelection {
@@ -51,15 +107,23 @@ export interface MaskGeometry {
 export interface ProcessingSettings {
   quality_mode: 'FAST' | 'BALANCED' | 'HIGH_QUALITY';
   object_type: 'STATIC' | 'MOVING' | 'SEMI_TRANSPARENT';
-  ai_provider: 'gemini' | 'reverse_alpha' | 'local_classical' | 'local_model';
+  ai_provider: 'reverse_alpha' | 'local_classical';
   is_gemini_watermark?: boolean;
   reverse_alpha_gain?: number;
   reverse_alpha_profile?: string;
+  apply_footprint_polish?: boolean;
   crop_padding_ratio: number;
   temporal_recovery_window: number;
-  max_parallel_ai_requests: number;
-  export_resolution: 'original' | '1080p' | '720p';
-  export_codec?: string;
+  export_resolution: string; // 'original' | '720p' | '1080p' | '1440p' | '4k' | '8k' | '1.5x' | '2x'
+  export_width?: number;
+  export_height?: number;
+  export_scaler?: 'lanczos' | 'spline36' | 'bicubic' | 'bilinear';
+  export_sharpen?: boolean;
+  sharpen_strength?: number;
+  export_codec?: string; // 'auto' | 'h264' | 'hevc' | 'prores'
+  export_quality_preset?: 'standard' | 'high' | 'max' | 'near_lossless';
+  export_crf?: number;
+  preserve_audio?: boolean;
   start_frame: number;
   end_frame?: number;
 }
@@ -120,5 +184,3 @@ export interface GeminiDetectResponse {
   margin_bottom?: number;
   message?: string;
 }
-
-

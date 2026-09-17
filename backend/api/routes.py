@@ -8,7 +8,7 @@ import numpy as np
 from fastapi import APIRouter, File, UploadFile, HTTPException, Form, Query
 from fastapi.responses import Response, FileResponse, JSONResponse
 
-from backend.config import TEMP_DIR, OUTPUT_DIR, GEMINI_API_KEY, HAS_VIDEOTOOLBOX, DEFAULT_VIDEO_CODEC, FFMPEG_PATH
+from backend.config import TEMP_DIR, OUTPUT_DIR, HAS_VIDEOTOOLBOX, DEFAULT_VIDEO_CODEC, FFMPEG_PATH, APP_NAME, APP_VERSION, ENGINE_MODE
 from backend.models.job_models import (
     VideoMetadata, MaskGeometry, ProcessingSettings, JobManifest,
     EstimationResponse, PreviewRequest, StartJobRequest,
@@ -38,10 +38,13 @@ TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
 @router.get("/system/info")
 async def get_system_info():
     return {
+        "app_name": APP_NAME,
+        "app_version": APP_VERSION,
+        "engine_mode": ENGINE_MODE,
         "ffmpeg_path": FFMPEG_PATH,
         "has_videotoolbox": HAS_VIDEOTOOLBOX,
         "default_codec": DEFAULT_VIDEO_CODEC,
-        "has_gemini_key": bool(GEMINI_API_KEY),
+        "is_local_only": True,
         "platform": "macOS",
     }
 
