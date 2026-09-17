@@ -779,15 +779,23 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Instruction banner */}
-                <div className="px-3 py-1.5 bg-blue-950/30 border border-blue-800/30 rounded-lg flex items-center justify-between text-xs text-blue-300">
-                  <span className="flex items-center gap-1.5">
-                    <MousePointer size={13} />
-                    <span>Click and drag on the video to select the watermark / logo to remove.</span>
-                  </span>
+                {/* Automatic Detection & Status Banner */}
+                <div className="px-3.5 py-2 bg-[#0a0f1d] border border-blue-900/40 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={14} className="text-blue-400 shrink-0" />
+                    <span>
+                      {settings.is_gemini_watermark ? (
+                        <span className="text-blue-300 font-medium">
+                          <strong className="text-white">Auto-detected:</strong> Gemini watermark identified. Ready for 1-click removal.
+                        </span>
+                      ) : (
+                        <span>Area selected for background recovery. (Drag on video to adjust if needed)</span>
+                      )}
+                    </span>
+                  </div>
                   {maskGeometry.rect && (
-                    <span className="font-mono text-[11px] text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded">
-                      Box: {Math.round(maskGeometry.rect.width)}×{Math.round(maskGeometry.rect.height)}px
+                    <span className="font-mono text-[11px] text-blue-400 bg-blue-500/15 border border-blue-500/20 px-2 py-0.5 rounded-lg shrink-0">
+                      {settings.is_gemini_watermark ? 'Auto Mask Active' : `Box: ${Math.round(maskGeometry.rect.width)}×${Math.round(maskGeometry.rect.height)}px`}
                     </span>
                   )}
                 </div>
