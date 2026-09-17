@@ -269,17 +269,16 @@ async def get_preview_file(filename: str):
 
 @router.post("/job/start", response_model=JobManifest)
 async def start_job(request: StartJobRequest):
+    from backend.services.hdr_guard import HDRGuard, ERROR_CODE_HDR_BLOCKED
     metadata = await get_video_metadata(request.video_id)
 
-    # HDR Guard Validation: block HDR processing unless explicitly acknowledged
-    if metadata.hdr_status and not metadata.hdr_status.safe_for_current_pipeline and not request.settings.allow_hdr_sdr_processing:
+    # HDR Hard Block: true HDR sources (PQ/HLG/Dolby Vision/HDR_UNCERTAIN) are
+    # unconditionally blocked. There is no acknowledgement bypass.
+    # SDR_HIGH_BIT_DEPTH (10-bit BT.709) is allowed with a warning.
+    if metadata.hdr_status and HDRGuard.is_hard_blocked(metadata.hdr_status):
         raise HTTPException(
             status_code=422,
-            detail={
-                "code": "HDR_REQUIRES_ACKNOWLEDGEMENT",
-                "message": "HDR source detected (10-bit / BT.2020 / PQ / HLG). Current restoration pipeline operates internally in 8-bit SDR and cannot preserve native 10-bit HDR fidelity. Please confirm acknowledgement to process as SDR-compatible output.",
-                "hdr_info": metadata.hdr_status.model_dump() if hasattr(metadata.hdr_status, 'model_dump') else metadata.hdr_status.dict()
-            }
+            detail=HDRGuard.build_block_error(metadata.hdr_status)
         )
 
     template_img = None
@@ -291,7 +290,7 @@ async def start_job(request: StartJobRequest):
     except ValueError as e:
         raise HTTPException(
             status_code=422,
-            detail={"code": "HDR_REQUIRES_ACKNOWLEDGEMENT", "message": str(e)}
+            detail={"code": ERROR_CODE_HDR_BLOCKED, "message": str(e)}
         )
     return manifest
 

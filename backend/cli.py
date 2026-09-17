@@ -135,20 +135,31 @@ def cmd_remove(args):
 
     meta = VideoService.probe_video(video_path, "cli_remove_job")
 
-    # Check HDR Guard
+    # HDR Safety Check
     if meta.hdr_status and not meta.hdr_status.safe_for_current_pipeline:
-        if not getattr(args, "allow_hdr_sdr_processing", False):
-            print("\n" + "=" * 65)
-            print(" [!] HDR SOURCE DETECTED")
-            print(f" Media Info: {meta.hdr_status.hdr_type or 'HDR'} ({meta.hdr_status.bit_depth}-bit • {meta.hdr_status.primaries} • {meta.hdr_status.transfer})")
-            print(" Current Midyim restoration engine processes frames internally in 8-bit SDR")
-            print(" and cannot preserve native 10-bit HDR fidelity / highlights.")
-            print("\n To process anyway as SDR-compatible output, run with:")
-            print(f"   ./gwr remove \"{video_path}\" --allow-hdr-sdr-processing")
-            print("=" * 65 + "\n")
-            sys.exit(1)
-        else:
-            print("\n [!] Notice: Processing HDR source as SDR-compatible output (--allow-hdr-sdr-processing active).")
+        # True HDR: hard block — no bypass
+        print("\n" + "=" * 65)
+        print(" HDR SOURCE DETECTED")
+        print()
+        print(f" Classification: {meta.hdr_status.classification}")
+        print(f" Type:           {meta.hdr_status.hdr_type or 'Unknown HDR'}")
+        print(f" Bit depth:      {meta.hdr_status.bit_depth}-bit")
+        print(f" Transfer:       {meta.hdr_status.transfer or 'unknown'}")
+        print(f" Primaries:      {meta.hdr_status.primaries or 'unknown'}")
+        print()
+        print(" This source uses HDR / high-bit-depth color.")
+        print(" The current watermark-restoration engine operates internally in")
+        print(" 8-bit BGR and cannot safely preserve or convert native HDR footage.")
+        print()
+        print(" For maximum image fidelity, this file cannot currently be processed.")
+        print(" Native HDR support is planned for a future color-managed pipeline.")
+        print("=" * 65 + "\n")
+        sys.exit(1)
+    elif meta.hdr_status and meta.hdr_status.classification == "SDR_HIGH_BIT_DEPTH":
+        # 10-bit BT.709 SDR: allowed with precision-loss disclosure
+        print(f"\n [!] Notice: Source is {meta.hdr_status.bit_depth}-bit SDR (BT.709).")
+        print("     The 8-bit restoration engine will reduce precision to 8-bit.")
+        print("     Banding may be introduced in smooth gradients.\n")
 
     # Detect watermark ROI if not manually specified
     cap = cv2.VideoCapture(str(video_path))

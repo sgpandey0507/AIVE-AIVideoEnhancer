@@ -13,7 +13,15 @@ class ColorMetadata(BaseModel):
 
 class HDRStatusInfo(BaseModel):
     is_hdr: bool = False
-    classification: str = "SDR_SAFE"  # "SDR_SAFE", "HDR_UNSUPPORTED", "HDR_METADATA_UNCERTAIN"
+    # Classification values (canonical set):
+    #   SDR_8BIT            — standard 8-bit BT.709, fully safe
+    #   SDR_HIGH_BIT_DEPTH  — 10/12-bit BT.709 SDR, precision warning, processing allowed
+    #   HDR_PQ              — SMPTE ST 2084 (HDR10), BLOCKED
+    #   HDR_HLG             — ARIB STD-B67, BLOCKED
+    #   DOLBY_VISION        — Dolby Vision, BLOCKED
+    #   HDR_UNCERTAIN       — ambiguous high-bit-depth HDR, BLOCKED
+    # Legacy aliases: SDR_SAFE, HDR_UNSUPPORTED, HDR_METADATA_UNCERTAIN
+    classification: str = "SDR_8BIT"
     hdr_type: Optional[str] = None  # "PQ", "HLG", "Dolby Vision", "UNKNOWN_HDR", None
     bit_depth: int = 8
     primaries: Optional[str] = None
@@ -23,12 +31,29 @@ class HDRStatusInfo(BaseModel):
     warning_message: Optional[str] = None
 
 class AudioExecutionStatus(BaseModel):
+    """Summarised audio result reported in job manifests / API. UI values: COPIED | TRANSCODED | NO_AUDIO | UNSUPPORTED"""
     action: str = "none"  # "COPIED", "TRANSCODED", "NO_AUDIO", "UNSUPPORTED"
     source_codec: Optional[str] = None
     output_codec: Optional[str] = None
     lossless_copy: bool = False
     reason: Optional[str] = None
     bitrate_kbps: Optional[int] = None
+
+class AudioDetailedExecutionStatus(BaseModel):
+    """
+    Full two-layer audio policy decision (container compatibility + playback preference).
+    Returned by AudioExportPolicy.resolve_detailed() for transparent reporting.
+    """
+    source_codec: Optional[str] = None
+    container: str = "mp4"
+    container_copy_supported: bool = False
+    playback_target: str = "maximum_compatibility"
+    playback_copy_recommended: bool = False
+    action: str = "TRANSCODED"   # "COPIED" | "TRANSCODED" | "NO_AUDIO"
+    output_codec: Optional[str] = None
+    output_bitrate: Optional[str] = None
+    reason: str = ""
+    ffmpeg_args: List[str] = Field(default_factory=list)
 
 class VideoStreamDetailedInfo(BaseModel):
     index: int = 0

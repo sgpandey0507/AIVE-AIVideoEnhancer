@@ -514,3 +514,4 @@ class TestModelSchemaIntegrity:
         assert s.enhancement_mode == "tv_enhanced"
         assert s.performance_mode == "balanced"
         assert s.grain_preservation is True
+

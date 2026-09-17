@@ -168,7 +168,10 @@ class JobManager:
             elif audio_pol.mode == "TRANSCODED":
                 notes.append(f"Audio: Transcoding {audio_pol.source_codec.upper()} -> AAC {audio_pol.target_bitrate} for MP4 container compliance.")
             if hdr_info and not hdr_info.safe_for_current_pipeline:
-                notes.append("HDR Guard: Source media is HDR (10-bit). Processing requires explicit acknowledgement for SDR-compatible output.")
+                notes.append(
+                    f"HDR BLOCKED: {hdr_info.hdr_type or hdr_info.classification} source detected. "
+                    "Native HDR processing is not supported. This job will be rejected at start."
+                )
 
             return EstimationResponse(
                 total_frames=total_frames,
@@ -225,7 +228,10 @@ class JobManager:
         elif audio_pol.mode == "TRANSCODED":
             notes.append(f"Audio: Transcoding {audio_pol.source_codec.upper()} -> AAC {audio_pol.target_bitrate} for MP4 container compliance.")
         if hdr_info and not hdr_info.safe_for_current_pipeline:
-            notes.append("HDR Guard: Source media is HDR (10-bit). Processing requires explicit acknowledgement for SDR-compatible output.")
+            notes.append(
+                f"HDR BLOCKED: {hdr_info.hdr_type or hdr_info.classification} source detected. "
+                "Native HDR processing is not supported. This job will be rejected at start."
+            )
 
         return EstimationResponse(
             total_frames=total_frames,
@@ -382,7 +388,10 @@ class JobManager:
         settings: ProcessingSettings,
         template_img: Optional[np.ndarray] = None
     ) -> JobManifest:
-        # 1. HDR Safety Guard
+        # 1. HDR Safety Hard Block
+        # True HDR (PQ/HLG/Dolby Vision/HDR_UNCERTAIN) is unconditionally blocked.
+        # SDR_HIGH_BIT_DEPTH (10-bit BT.709) is allowed — safe_for_current_pipeline=True.
+        # There is NO acknowledgement bypass for true HDR sources.
         hdr_info = video_metadata.hdr_status or (
             HDRGuard.detect_hdr(
                 color_primaries=video_metadata.color.color_primaries if video_metadata.color else None,
@@ -393,11 +402,14 @@ class JobManager:
             ) if video_metadata.color else None
         )
 
-        if hdr_info and not hdr_info.safe_for_current_pipeline and not settings.allow_hdr_sdr_processing:
+        if hdr_info and HDRGuard.is_hard_blocked(hdr_info):
             raise ValueError(
-                f"HDR source detected ({hdr_info.hdr_type or 'HDR'} {hdr_info.bit_depth}-bit). "
-                "Current restoration pipeline operates internally in 8-bit SDR and cannot preserve native 10-bit HDR fidelity. "
-                "Set allow_hdr_sdr_processing=True to acknowledge and process as SDR-compatible output."
+                f"HDR_PROCESSING_UNSUPPORTED: {hdr_info.hdr_type or hdr_info.classification} "
+                f"({hdr_info.bit_depth}-bit) source detected. "
+                "The current watermark-restoration engine operates internally in 8-bit BGR "
+                "and cannot perform PQ/HLG decoding, BT.2020 gamut conversion, or HDR tone mapping. "
+                "This source cannot be processed. "
+                "Native HDR support is planned for a future color-managed pipeline."
             )
 
         # 2. Resolve Audio Execution Policy
