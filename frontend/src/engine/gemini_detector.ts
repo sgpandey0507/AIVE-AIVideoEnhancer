@@ -445,9 +445,126 @@ export function detectGeminiWatermarkClientSide(
   };
 }
 
+export interface SingleFrameDetectionSample {
+  timestamp?: number;
+  result?: GeminiDetectionResult | null;
+}
+
+export function stabilizeGeminiDetections(
+  samples: (GeminiDetectionResult | null | SingleFrameDetectionSample)[]
+): GeminiDetectionResult {
+  const validDetections: GeminiDetectionResult[] = [];
+  for (const s of samples) {
+    if (!s) continue;
+    const r: GeminiDetectionResult = ('result' in s) ? ((s as any).result as GeminiDetectionResult) : (s as GeminiDetectionResult);
+    if (r && r.detected) {
+      validDetections.push(r);
+    }
+  }
+
+  if (validDetections.length === 0) {
+    return {
+      detected: false,
+      profile: '48',
+      x: 0,
+      y: 0,
+      width: 48,
+      height: 48,
+      confidence: 0.0,
+      alpha_gain: 1.0,
+    };
+  }
+
+  // Cluster by same profile and nearby geometry (dx <= 15, dy <= 15)
+  interface Cluster {
+    profile: string;
+    items: GeminiDetectionResult[];
+  }
+
+  const clusters: Cluster[] = [];
+
+  for (const det of validDetections) {
+    let matchedCluster = false;
+    for (const c of clusters) {
+      if (c.profile === det.profile) {
+        const ref = c.items[0];
+        if (Math.abs(det.x - ref.x) <= 15 && Math.abs(det.y - ref.y) <= 15) {
+          c.items.push(det);
+          matchedCluster = true;
+          break;
+        }
+      }
+    }
+    if (!matchedCluster) {
+      clusters.push({
+        profile: det.profile,
+        items: [det],
+      });
+    }
+  }
+
+  clusters.sort((a, b) => {
+    if (b.items.length !== a.items.length) {
+      return b.items.length - a.items.length;
+    }
+    const aConf = median(a.items.map(i => i.confidence));
+    const bConf = median(b.items.map(i => i.confidence));
+    return bConf - aConf;
+  });
+
+  const bestCluster = clusters[0];
+
+  // Require at least 2 of 4 supporting samples for a stable detection
+  if (!bestCluster || bestCluster.items.length < 2) {
+    return {
+      detected: false,
+      profile: '48',
+      x: 0,
+      y: 0,
+      width: 48,
+      height: 48,
+      confidence: 0.0,
+      alpha_gain: 1.0,
+    };
+  }
+
+  const items = bestCluster.items;
+  const medX = Math.round(median(items.map(i => i.x)));
+  const medY = Math.round(median(items.map(i => i.y)));
+  const medW = Math.round(median(items.map(i => i.width)));
+  const medH = Math.round(median(items.map(i => i.height)));
+  const medConf = Math.round(median(items.map(i => i.confidence)) * 10000) / 10000;
+  const medMr = items[0].margin_right !== undefined ? Math.round(median(items.map(i => i.margin_right || 0))) : undefined;
+  const medMb = items[0].margin_bottom !== undefined ? Math.round(median(items.map(i => i.margin_bottom || 0))) : undefined;
+
+  return {
+    detected: true,
+    profile: bestCluster.profile,
+    x: medX,
+    y: medY,
+    width: medW,
+    height: medH,
+    confidence: medConf,
+    margin_right: medMr,
+    margin_bottom: medMb,
+    alpha_gain: 1.0,
+  };
+}
+
+function median(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 0) {
+    return (sorted[mid - 1] + sorted[mid]) / 2.0;
+  }
+  return sorted[mid];
+}
+
 if (typeof window !== 'undefined') {
   (window as any).detectGeminiWatermarkClientSide = detectGeminiWatermarkClientSide;
   (window as any).resolveVideoCandidates = resolveVideoCandidates;
   (window as any).sampleFrameAtTimestamp = sampleFrameAtTimestamp;
+  (window as any).stabilizeGeminiDetections = stabilizeGeminiDetections;
 }
 

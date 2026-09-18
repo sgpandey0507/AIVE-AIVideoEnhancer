@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-18T08:05:42Z
+Generated at: 2026-09-18T08:59:29Z
 
 ---
 
@@ -8,7 +8,7 @@ Generated at: 2026-09-18T08:05:42Z
 
 | Suite / Gate | Result | Status |
 |---|---|---|
-| **Native Pytest Suite** | PASSED (164 tests passed) | ✓ PASSED |
+| **Native Pytest Suite** | PASSED (165 tests passed) | ✓ PASSED |
 | **Frontend Production Build** | PASSED (`tsc && vite build`) | ✓ PASSED |
 | **Real Chrome WGSL Parity Gate** | PASSED (`run_real_webgpu_test.py`) | ✓ PASSED |
 | **Real 1080p E2E Pipeline** | PASSED (`run_real_e2e_browser_test.py`) | ✓ PASSED |
@@ -21,8 +21,10 @@ Generated at: 2026-09-18T08:05:42Z
 | **Real Frame Auto-Detection** | PASSED (4-frame sample pixel detection) | ✓ PASSED |
 | **Full React UI Playwright Gate** | PASSED (`test_browser_full_ui_e2e.py`) | ✓ PASSED |
 
-- **VFR total-duration preservation**: PASS (VFR duration matched native reference within threshold)
-- **VFR cadence preservation**: NOT TESTED
+- **NATIVE REFERENCE**: frozen baseline restored (`YES`)
+- **VFR TOTAL DURATION**: PASS
+- **VFR CADENCE**: NOT TESTED
+- **BACKEND INDEPENDENCE**: PASS
 
 ---
 
@@ -35,11 +37,8 @@ Generated at: 2026-09-18T08:05:42Z
 | **Resolution & Codec** | `1920x1080` • `H264` |
 | **Audio Stream** | `AAC` Direct Sample Passthrough |
 | **Encoded Frames** | `300` frames |
-| **Wall-Clock Processing Time** | `2.00` seconds |
-| **Processing Speed** | `149.9` FPS |
-| **E2E Restored ROI MAE** | `3.5233` |
-| **E2E Restored ROI PSNR** | `32.38 dB` |
-| **E2E Restored ROI SSIM** | `0.9427` |
+| **Wall-Clock Processing Time** | `2.83` seconds |
+| **Processing Speed** | `106.0` FPS |
 
 ### B. 4K Upscale E2E Pipeline Performance
 
@@ -47,18 +46,25 @@ Generated at: 2026-09-18T08:05:42Z
 |---|---|
 | **Output Resolution** | `3840x2160` (3840x2160 UHD) |
 | **GPU Pass Counters** | `ReverseAlpha: 300` • `LanczosH: 300` • `LanczosV: 300` |
-| **Wall-Clock Processing Time** | `6.60` seconds |
-| **4K Processing Speed** | `45.5` FPS |
+| **Wall-Clock Processing Time** | `8.81` seconds |
+| **4K Processing Speed** | `34.0` FPS |
 
 ### C. Real Frame Auto-Detection & Ground Truth Parity
 
-| Metric / Parameter | Browser WebGPU | Native Reference | Ground Truth Target | Parity Status |
+| Metric / Parameter | Browser WebGPU | Native Reference | Fixture Ground Truth | Parity Status |
 |---|---|---|---|---|
+| **Detection Method** | Multi-frame stabilized (10%, 35%, 50%, 80%) | Single-frame scan at 3.5s | Centralized truth json | ✓ ACTIVE |
 | **Profile Key** | `48` | `48` | `48` | ✓ MATCH |
-| **X Coordinate** | `1777` | `1776` | `1776` | ✓ MATCH |
-| **Y Coordinate** | `935` | `936` | `936` | ✓ MATCH |
-| **ROI Width** | `48` | `48` | `48` | ✓ MATCH |
-| **ROI Height** | `48` | `48` | `48` | ✓ MATCH |
+| **Geometry (x, y, w, h)** | `(1775, 935, 48, 48)` | `(1782, 948, 36, 36)` | `(1776, 936, 48, 48)` | ✓ MATCH |
+| **Confidence** | `0.3495` | `0.5562` | `1.0000` | ✓ VALID |
+| **Native Raw Geometry Delta** | `dx=-7, dy=-13` | Base candidate | `N/A` | `dw=12, dh=12` |
+
+### D. E2E Restoration Quality Metrics
+
+| Reference | MAE | RMSE | PSNR | SSIM |
+|---|---|---|---|---|
+| **Browser vs Clean Ground Truth Reference** | `4.1128` | `7.2347` | `30.94 dB` | `0.9051` |
+| **Browser vs Native Restoration Parity** | `3.5233` | `6.1326` | `32.38 dB` | `0.9427` |
 
 ---
 

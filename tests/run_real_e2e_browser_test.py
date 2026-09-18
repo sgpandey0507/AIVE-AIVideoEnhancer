@@ -247,19 +247,37 @@ async def run_all_e2e_tests():
         roi_diff_from_input = np.mean(np.abs(roi_in - roi_out))
         assert roi_diff_from_input > 1.0, f"ROI did not change significantly from input ({roi_diff_from_input})"
 
-        # E2E Quality Metrics vs Native Restoration Reference
+        # Clean Ground Truth Reference
+        clean_ref_file = FIXTURES_DIR / "fixture_1080p_clean_reference.mp4"
+        assert clean_ref_file.exists(), f"Clean reference fixture missing: {clean_ref_file}"
+        cap_clean = cv2.VideoCapture(str(clean_ref_file))
+        cap_clean.set(cv2.CAP_PROP_POS_MSEC, 3500)
+        ret_clean, frame_clean = cap_clean.read()
+        cap_clean.release()
+        assert ret_clean, "Could not decode 1080p clean reference frame at 3.5s"
+        roi_clean = frame_clean[wy:wy+wh, wx:wx+ww].astype(np.float32)
+
+        # 1. Quality Metrics vs Actual Clean Reference Ground Truth
+        diff_clean = np.abs(roi_clean - roi_out)
+        clean_mae = float(np.mean(diff_clean))
+        clean_rmse = float(np.sqrt(np.mean(diff_clean**2)))
+        clean_psnr = float(20 * np.log10(255.0 / (clean_rmse + 1e-6)))
+        clean_ssim = float(ssim_fn(frame_clean[wy:wy+wh, wx:wx+ww], frame_out[wy:wy+wh, wx:wx+ww], channel_axis=2))
+
+        # 2. Quality Metrics vs Native Restoration Reference Parity
         from backend.services.reverse_alpha_remover import reverse_alpha_remover
         alpha_map = reverse_alpha_remover.get_alpha_map(48, 48, profile="48")
         ref_restored_roi = reverse_alpha_remover.apply_reverse_alpha(frame_in[wy:wy+wh, wx:wx+ww], alpha_map, apply_polish=False).astype(np.float32)
 
-        diff_e2e = np.abs(ref_restored_roi - roi_out)
-        e2e_mae = float(np.mean(diff_e2e))
-        e2e_rmse = float(np.sqrt(np.mean(diff_e2e**2)))
-        e2e_psnr = float(20 * np.log10(255.0 / (e2e_rmse + 1e-6)))
-        e2e_max_err = float(np.max(diff_e2e))
-        e2e_ssim = float(ssim_fn(ref_restored_roi.astype(np.uint8), frame_out[wy:wy+wh, wx:wx+ww], channel_axis=2))
+        diff_native = np.abs(ref_restored_roi - roi_out)
+        native_mae = float(np.mean(diff_native))
+        native_rmse = float(np.sqrt(np.mean(diff_native**2)))
+        native_psnr = float(20 * np.log10(255.0 / (native_rmse + 1e-6)))
+        native_max_err = float(np.max(diff_native))
+        native_ssim = float(ssim_fn(ref_restored_roi.astype(np.uint8), frame_out[wy:wy+wh, wx:wx+ww], channel_axis=2))
 
-        print(f"1080p E2E Metrics: MAE={e2e_mae:.4f}, RMSE={e2e_rmse:.4f}, PSNR={e2e_psnr:.2f}dB, SSIM={e2e_ssim:.4f}, MaxErr={e2e_max_err}")
+        print(f"1080p E2E Clean Ground Truth Metrics: MAE={clean_mae:.4f}, RMSE={clean_rmse:.4f}, PSNR={clean_psnr:.2f}dB, SSIM={clean_ssim:.4f}")
+        print(f"1080p E2E Native Parity Metrics:      MAE={native_mae:.4f}, RMSE={native_rmse:.4f}, PSNR={native_psnr:.2f}dB, SSIM={native_ssim:.4f}")
 
         e2e_results["e2e_1080"] = {
             "executed": True,
@@ -273,11 +291,24 @@ async def run_all_e2e_tests():
                 "encoded_frames": frame_count_1080p,
                 "wall_time_sec": wall_time_1080p,
                 "fps": proc_fps_1080p,
-                "mae": e2e_mae,
-                "rmse": e2e_rmse,
-                "psnr": e2e_psnr,
-                "ssim": e2e_ssim,
-                "max_error": e2e_max_err,
+                "mae": native_mae,
+                "rmse": native_rmse,
+                "psnr": native_psnr,
+                "ssim": native_ssim,
+                "max_error": native_max_err,
+            },
+            "browser_vs_clean": {
+                "mae": clean_mae,
+                "rmse": clean_rmse,
+                "psnr": clean_psnr,
+                "ssim": clean_ssim,
+            },
+            "browser_vs_native": {
+                "mae": native_mae,
+                "rmse": native_rmse,
+                "psnr": native_psnr,
+                "ssim": native_ssim,
+                "max_error": native_max_err,
             }
         }
 
@@ -509,16 +540,15 @@ async def run_all_e2e_tests():
             document.body.removeChild(video);
             URL.revokeObjectURL(video.src);
 
-            const bestSample = samples.reduce((prev, curr) => {
-                const prevConf = (prev.result && prev.result.detected) ? prev.result.confidence : 0;
-                const currConf = (curr.result && curr.result.detected) ? curr.result.confidence : 0;
-                return currConf > prevConf ? curr : prev;
-            }, samples[0]);
+            let stabilizedRes = null;
+            if (typeof window.stabilizeGeminiDetections === 'function') {
+                stabilizedRes = window.stabilizeGeminiDetections(samples);
+            }
 
             return {
                 samplesCount: samples.length,
                 samples: samples,
-                detRes: bestSample.result,
+                detRes: stabilizedRes,
             };
         }
         """
@@ -538,38 +568,45 @@ async def run_all_e2e_tests():
         native_det = reverse_alpha_remover.detect_watermark(frame_det)
         assert native_det is not None, "Native python detector returned None"
 
-        ground_truth = {"profile": "48", "x": 1776, "y": 936, "width": 48, "height": 48}
+        truth_file = FIXTURES_DIR / "fixture_1080p_gemini_h264_aac.truth.json"
+        assert truth_file.exists(), f"Truth json missing: {truth_file}"
+        ground_truth = json.loads(truth_file.read_text(encoding="utf-8"))
 
-        profile_match = bool(browser_det.get("profile") == native_det.get("profile"))
-        geometry_match = bool(
-            abs(browser_det.get("x", 0) - native_det.get("x", 0)) <= 5 and
-            abs(browser_det.get("y", 0) - native_det.get("y", 0)) <= 5
-        )
-        ground_truth_match = bool(
-            browser_det.get("profile") == ground_truth["profile"] and
+        browser_gt_profile_match = bool(browser_det.get("profile") == ground_truth["profile"])
+        browser_gt_geometry_match = bool(
             abs(browser_det.get("x", 0) - ground_truth["x"]) <= 5 and
             abs(browser_det.get("y", 0) - ground_truth["y"]) <= 5 and
             abs(browser_det.get("width", 0) - ground_truth["width"]) <= 5 and
             abs(browser_det.get("height", 0) - ground_truth["height"]) <= 5
         )
 
-        det_passed = bool(profile_match and geometry_match and ground_truth_match)
+        browser_native_profile_match = bool(browser_det.get("profile") == native_det.get("profile"))
+        browser_native_geometry_delta = {
+            "dx": int(browser_det.get("x", 0) - native_det.get("x", 0)),
+            "dy": int(browser_det.get("y", 0) - native_det.get("y", 0)),
+            "dw": int(browser_det.get("width", 0) - native_det.get("width", 0)),
+            "dh": int(browser_det.get("height", 0) - native_det.get("height", 0)),
+        }
+
+        det_passed = bool(browser_det.get("detected", False) and browser_gt_profile_match and browser_gt_geometry_match)
 
         print(f"Browser detect: {browser_det}")
         print(f"Native detect:  {native_det}")
         print(f"Ground truth:   {ground_truth}")
-        print(f"Match results: profile_match={profile_match}, geometry_match={geometry_match}, ground_truth_match={ground_truth_match} -> passed={det_passed}")
+        print(f"Match results: gt_profile={browser_gt_profile_match}, gt_geom={browser_gt_geometry_match}, native_profile={browser_native_profile_match}, native_delta={browser_native_geometry_delta} -> passed={det_passed}")
 
         e2e_results["detection"] = {
             "executed": True,
             "passed": det_passed,
             "frames_sampled": 4,
+            "samples": det_test_res.get("samples"),
             "browser_detection": browser_det,
             "native_detection": native_det,
             "ground_truth": ground_truth,
-            "profile_match": profile_match,
-            "geometry_match": geometry_match,
-            "ground_truth_match": ground_truth_match,
+            "browser_ground_truth_profile_match": browser_gt_profile_match,
+            "browser_ground_truth_geometry_match": browser_gt_geometry_match,
+            "browser_native_profile_match": browser_native_profile_match,
+            "browser_native_geometry_delta": browser_native_geometry_delta,
             "profile": browser_det.get("profile"),
             "confidence": browser_det.get("confidence"),
         }

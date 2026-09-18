@@ -24,12 +24,13 @@ import { probeWebGPUCapabilities } from './engine/capability';
 import { resolveProcessingEngine } from './engine/engine_router';
 import { BrowserWebGPUEngine } from './engine/browser_engine';
 import { BrowserEnginePreview } from './components/BrowserEnginePreview';
-import { detectGeminiWatermarkClientSide } from './engine/gemini_detector';
+import { detectGeminiWatermarkClientSide, stabilizeGeminiDetections } from './engine/gemini_detector';
 import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
 import { sampleFramesAtFractions, sampleFrameUrlAtTimestamp, sampleFrameAtTimestamp } from './engine/browser_frame_sampler';
 
 if (typeof window !== 'undefined') {
   (window as any).detectGeminiWatermarkClientSide = detectGeminiWatermarkClientSide;
+  (window as any).stabilizeGeminiDetections = stabilizeGeminiDetections;
   (window as any).sampleFrameAtTimestamp = sampleFrameAtTimestamp;
 }
 // Gate 5: Local browser preview via production WebGPU shader
@@ -372,13 +373,8 @@ export default function App() {
       // Gate 3 & Requirement 6: 100% Client-Side Detection on REAL frame pixels - ZERO Network Requests
       try {
         const frames = await sampleFramesAtFractions(localFile, [0.10, 0.35, 0.50, 0.80]);
-        let bestDet: GeminiDetectResponse | null = null;
-        for (const frameData of frames) {
-          const det = detectGeminiWatermarkClientSide(frameData, 0.20);
-          if (det.detected && (!bestDet || (det.confidence || 0) > (bestDet.confidence || 0))) {
-            bestDet = det;
-          }
-        }
+        const sampleResults = frames.map(frameData => detectGeminiWatermarkClientSide(frameData, 0.20));
+        const bestDet = stabilizeGeminiDetections(sampleResults);
 
         if (bestDet && bestDet.detected && bestDet.x !== undefined && bestDet.y !== undefined && bestDet.width && bestDet.height) {
           setGeminiDetectInfo(bestDet);
