@@ -4,8 +4,8 @@
  * WGSL ROI Reverse-Alpha + 2-Pass Lanczos3 4K upscaler, WebCodecs VideoEncoder (H.264),
  * AAC passthrough, and local MP4 muxing.
  *
- * Phase 3: Instrument stage profiling, queue backpressure metrics, resource pooling,
- * and memory lifetime auditing.
+ * Phase 3 Final Integrity Gate: Truthful CPU recording vs GPU execution profiling,
+ * explicit final GPU drain, timestamp query probing, and bounded backpressure.
  */
 
 import {
@@ -56,19 +56,21 @@ export interface StageProfilingMetrics {
   decode_queue_ms: number;
   decode_wait_ms: number;
   gpu_import_ms: number;
-  reverse_alpha_ms: number;
-  lanczos_h_ms: number;
-  lanczos_v_ms: number;
+  reverse_alpha_record_ms: number;
+  lanczos_h_record_ms: number;
+  lanczos_v_record_ms: number;
   gpu_submit_ms: number;
-  gpu_sync_ms: number;
+  gpu_explicit_sync_wait_ms: number;
   frame_construct_ms: number;
-  encode_queue_ms: number;
+  encode_enqueue_ms: number;
   encode_emit_ms: number;
   audio_passthrough_ms: number;
   mux_add_ms: number;
   mux_finalize_ms: number;
   sink_write_ms: number;
+  unattributed_async_wait_ms: number;
   wall_time_ms: number;
+  gpu_timestamp_queries_supported: boolean;
 }
 
 export interface QueueMetrics {
@@ -91,8 +93,8 @@ export interface FrameTraceItem {
   decodeQueued: number;
   decodeCompleted: number;
   gpuStarted: number;
-  gpuSubmitted: number;
-  gpuCompleted: number;
+  gpuSubmittedAt: number;
+  gpuExplicitSyncCompletedAt?: number;
   encodeSubmitted: number;
   encodedChunkEmitted: number;
   muxCompleted: number;
@@ -125,13 +127,13 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
   let decode_queue_ms = 0;
   let decode_wait_ms = 0;
   let gpu_import_ms = 0;
-  let reverse_alpha_ms = 0;
-  let lanczos_h_ms = 0;
-  let lanczos_v_ms = 0;
+  let reverse_alpha_record_ms = 0;
+  let lanczos_h_record_ms = 0;
+  let lanczos_v_record_ms = 0;
   let gpu_submit_ms = 0;
-  let gpu_sync_ms = 0;
+  let gpu_explicit_sync_wait_ms = 0;
   let frame_construct_ms = 0;
-  let encode_queue_ms = 0;
+  let encode_enqueue_ms = 0;
   let encode_emit_ms = 0;
   let audio_passthrough_ms = 0;
   let mux_add_ms = 0;
@@ -149,7 +151,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
   try {
     postProgress(0, 100, 0, 0, 'Initializing WebCodecs & WebGPU Worker pipeline...');
 
-    // 1. WebGPU Device Initialization
+    // 1. WebGPU Device Initialization with Timestamp Query Probing
     if (!navigator.gpu) {
       throw new Error('WebGPU is not supported in this browser environment.');
     }
@@ -158,7 +160,18 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       throw new Error('No suitable GPUAdapter found for WebGPU processing.');
     }
 
-    const device = await adapter.requestDevice();
+    const gpu_timestamp_queries_supported = Boolean(adapter.features && adapter.features.has('timestamp-query'));
+    let device: GPUDevice;
+
+    if (gpu_timestamp_queries_supported) {
+      try {
+        device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] });
+      } catch (err) {
+        device = await adapter.requestDevice();
+      }
+    } else {
+      device = await adapter.requestDevice();
+    }
 
     // 2. Mediabunny MP4 Demuxer & Real Source Metadata Probing
     const tDemuxStart = performance.now();
@@ -343,7 +356,6 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       device.queue.writeBuffer(vScalerUniformBuffer, 0, vData);
       device.queue.writeBuffer(vScalerUniformBuffer, 16, vDataU32);
 
-      // Section 11 Optimization: Bind groups created ONCE per job, zero per-frame bind group allocation!
       hBindGroup = device.createBindGroup({
         layout: lanczosPipeline.getBindGroupLayout(0),
         entries: [
@@ -412,8 +424,6 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     let encoderChunksEmitted = 0;
     let muxAddsStarted = 0;
     let muxAddsCompleted = 0;
-
-    const frameTraceMap = new Map<number, Partial<FrameTraceItem>>();
 
     const videoEncoder = new VideoEncoder({
       output: (chunk, meta) => {
@@ -515,7 +525,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           const commandEncoder = device.createCommandEncoder();
 
           if (!isScalingRequired) {
-            // Source-Resolution Pass
+            // Source-Resolution Pass: CPU command recording timer
             const tRaStart = performance.now();
             const renderPass = commandEncoder.beginRenderPass({
               colorAttachments: [{
@@ -530,9 +540,9 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             renderPass.draw(6, 1, 0, 0);
             renderPass.end();
             passesExecuted.reverseAlpha++;
-            reverse_alpha_ms += performance.now() - tRaStart;
+            reverse_alpha_record_ms += performance.now() - tRaStart;
           } else {
-            // 3-Pass 4K Pipeline
+            // 3-Pass 4K Pipeline: CPU command recording timers
             const tRaStart = performance.now();
             const pass1 = commandEncoder.beginRenderPass({
               colorAttachments: [{
@@ -547,7 +557,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass1.draw(6, 1, 0, 0);
             pass1.end();
             passesExecuted.reverseAlpha++;
-            reverse_alpha_ms += performance.now() - tRaStart;
+            reverse_alpha_record_ms += performance.now() - tRaStart;
 
             const tLhStart = performance.now();
             const pass2 = commandEncoder.beginRenderPass({
@@ -563,7 +573,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass2.draw(6, 1, 0, 0);
             pass2.end();
             passesExecuted.lanczosH++;
-            lanczos_h_ms += performance.now() - tLhStart;
+            lanczos_h_record_ms += performance.now() - tLhStart;
 
             const tLvStart = performance.now();
             const pass3 = commandEncoder.beginRenderPass({
@@ -579,21 +589,21 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass3.draw(6, 1, 0, 0);
             pass3.end();
             passesExecuted.lanczosV++;
-            lanczos_v_ms += performance.now() - tLvStart;
+            lanczos_v_record_ms += performance.now() - tLvStart;
           }
 
           const tSubmitStart = performance.now();
           device.queue.submit([commandEncoder.finish()]);
           gpu_submit_ms += performance.now() - tSubmitStart;
-          traceItem.gpuSubmitted = performance.now();
+          traceItem.gpuSubmittedAt = performance.now();
 
-          // Stage 10 Optimization: Pipelined GPU sync — await onSubmittedWorkDone every 8 frames or before flush
+          // Stage 10: Pipelined GPU sync — await onSubmittedWorkDone every 8 frames
           if (processedFrameCount % 8 === 0) {
             const tSyncStart = performance.now();
             await device.queue.onSubmittedWorkDone();
-            gpu_sync_ms += performance.now() - tSyncStart;
+            gpu_explicit_sync_wait_ms += performance.now() - tSyncStart;
+            traceItem.gpuExplicitSyncCompletedAt = performance.now();
           }
-          traceItem.gpuCompleted = performance.now();
 
           // Stage 11: processed VideoFrame construction
           const tConstructStart = performance.now();
@@ -601,12 +611,12 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           processedFrameCount++;
           frame_construct_ms += performance.now() - tConstructStart;
 
-          // Stage 12: VideoEncoder queue
+          // Stage 12: VideoEncoder enqueue time
           const tEncQueueStart = performance.now();
           const isKey = processedFrameCount % 30 === 1;
           traceItem.encodeSubmitted = tEncQueueStart;
           videoEncoder.encode(outFrame, { keyFrame: isKey });
-          encode_queue_ms += performance.now() - tEncQueueStart;
+          encode_enqueue_ms += performance.now() - tEncQueueStart;
 
           outFrame.close();
           frame.close();
@@ -618,8 +628,8 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
               decodeQueued: decodeQueued || 0,
               decodeCompleted: decodeCompleted || 0,
               gpuStarted: traceItem.gpuStarted || 0,
-              gpuSubmitted: traceItem.gpuSubmitted || 0,
-              gpuCompleted: traceItem.gpuCompleted || 0,
+              gpuSubmittedAt: traceItem.gpuSubmittedAt || 0,
+              gpuExplicitSyncCompletedAt: traceItem.gpuExplicitSyncCompletedAt,
               encodeSubmitted: traceItem.encodeSubmitted || 0,
               encodedChunkEmitted: performance.now(),
               muxCompleted: performance.now(),
@@ -678,12 +688,16 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
 
     const inputDecoderConfig = await videoTrack.getDecoderConfig();
     if (inputDecoderConfig) {
-      videoDecoder.configure(inputDecoderConfig as VideoDecoderConfig);
+      videoDecoder.configure({
+        ...(inputDecoderConfig as VideoDecoderConfig),
+        hardwareAcceleration: 'prefer-hardware',
+      });
     } else {
       videoDecoder.configure({
         codec: codecStr,
         codedWidth: srcWidth,
         codedHeight: srcHeight,
+        hardwareAcceleration: 'prefer-hardware',
       });
     }
 
@@ -715,6 +729,11 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     }
     decode_wait_ms = performance.now() - tDecodeWait;
 
+    // Requirement 13: Explicit Final GPU Drain before videoEncoder.flush()
+    const tFinalGpuSync = performance.now();
+    await device.queue.onSubmittedWorkDone();
+    gpu_explicit_sync_wait_ms += performance.now() - tFinalGpuSync;
+
     await videoEncoder.flush();
 
     // Ensure all pending encoded packet writes are fully flushed/muxed
@@ -740,6 +759,25 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
 
     const wall_time_ms = performance.now() - wallStart;
 
+    const accounted_time_ms =
+      demux_ms +
+      gpu_import_ms +
+      reverse_alpha_record_ms +
+      lanczos_h_record_ms +
+      lanczos_v_record_ms +
+      gpu_submit_ms +
+      gpu_explicit_sync_wait_ms +
+      frame_construct_ms +
+      encode_enqueue_ms +
+      encode_emit_ms +
+      audio_passthrough_ms +
+      mux_add_ms +
+      mux_finalize_ms +
+      sink_write_ms +
+      decode_wait_ms;
+
+    const unattributed_async_wait_ms = Math.max(0, wall_time_ms - accounted_time_ms);
+
     postProgress(processedFrameCount, processedFrameCount, 100, 0, 'Watermark removal complete!', outputSink.report.sinkType);
 
     // Teardown per-job GPU resources
@@ -760,19 +798,21 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       decode_queue_ms: Math.round(decode_queue_ms * 100) / 100,
       decode_wait_ms: Math.round(decode_wait_ms * 100) / 100,
       gpu_import_ms: Math.round(gpu_import_ms * 100) / 100,
-      reverse_alpha_ms: Math.round(reverse_alpha_ms * 100) / 100,
-      lanczos_h_ms: Math.round(lanczos_h_ms * 100) / 100,
-      lanczos_v_ms: Math.round(lanczos_v_ms * 100) / 100,
+      reverse_alpha_record_ms: Math.round(reverse_alpha_record_ms * 100) / 100,
+      lanczos_h_record_ms: Math.round(lanczos_h_record_ms * 100) / 100,
+      lanczos_v_record_ms: Math.round(lanczos_v_record_ms * 100) / 100,
       gpu_submit_ms: Math.round(gpu_submit_ms * 100) / 100,
-      gpu_sync_ms: Math.round(gpu_sync_ms * 100) / 100,
+      gpu_explicit_sync_wait_ms: Math.round(gpu_explicit_sync_wait_ms * 100) / 100,
       frame_construct_ms: Math.round(frame_construct_ms * 100) / 100,
-      encode_queue_ms: Math.round(encode_queue_ms * 100) / 100,
+      encode_enqueue_ms: Math.round(encode_enqueue_ms * 100) / 100,
       encode_emit_ms: Math.round(encode_emit_ms * 100) / 100,
       audio_passthrough_ms: Math.round(audio_passthrough_ms * 100) / 100,
       mux_add_ms: Math.round(mux_add_ms * 100) / 100,
       mux_finalize_ms: Math.round(mux_finalize_ms * 100) / 100,
       sink_write_ms: Math.round(sink_write_ms * 100) / 100,
+      unattributed_async_wait_ms: Math.round(unattributed_async_wait_ms * 100) / 100,
       wall_time_ms: Math.round(wall_time_ms * 100) / 100,
+      gpu_timestamp_queries_supported,
     };
 
     const queueMetrics: QueueMetrics = {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-MIDYIM Phase 3 — Benchmark Fixture Matrix Generator
-Generates deterministic watermarked video fixtures for Phase 3 benchmarking:
+MIDYIM Phase 3 — Benchmark Fixture Matrix Generator & Truth JSON Exporter
+Generates deterministic watermarked video fixtures and exact truth JSON files for Phase 3 benchmarking:
 1. 1080p30 (1920x1080, 30fps, 10s, H.264, AAC)
 2. 1080p60 (1920x1080, 60fps, 10s, H.264, AAC)
 3. 720p (1280x720, 30fps, 10s, H.264, AAC)
@@ -23,17 +23,30 @@ sys.path.insert(0, str(ROOT_DIR))
 FIXTURES_DIR = Path(__file__).resolve().parent
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
 
-def apply_watermark_to_video(input_clean_path: Path, output_marked_path: Path, width: int, height: int, profile: str = "48"):
-    from backend.services.reverse_alpha_remover import reverse_alpha_remover
-    
-    # Calculate target watermark ROI geometry
+def compute_fixture_truth(width: int, height: int, profile: str = "48") -> dict:
     prof_size = 48 if profile == "48" else 96
     mr = 144
     mb = 144
     wx = max(0, width - mr)
     wy = max(0, height - mb)
-    ww = prof_size
-    wh = prof_size
+    return {
+        "profile": profile,
+        "x": wx,
+        "y": wy,
+        "width": prof_size,
+        "height": prof_size,
+        "margin_right": mr,
+        "margin_bottom": mb,
+        "alpha_gain": 1.0,
+        "source_width": width,
+        "source_height": height,
+    }
+
+def apply_watermark_to_video(input_clean_path: Path, output_marked_path: Path, width: int, height: int, profile: str = "48"):
+    from backend.services.reverse_alpha_remover import reverse_alpha_remover
+    
+    truth = compute_fixture_truth(width, height, profile)
+    wx, wy, ww, wh = truth["x"], truth["y"], truth["width"], truth["height"]
 
     alpha_map = reverse_alpha_remover.get_alpha_map(ww, wh, profile=profile)
     if alpha_map.ndim == 2:
@@ -74,6 +87,10 @@ def apply_watermark_to_video(input_clean_path: Path, output_marked_path: Path, w
     subprocess.run(cmd_mux, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     temp_avi.unlink(missing_ok=True)
 
+    # Write truth JSON
+    truth_file = FIXTURES_DIR / f"benchmark_{output_marked_path.stem.replace('benchmark_', '')}.truth.json"
+    truth_file.write_text(json.dumps(truth, indent=2), encoding="utf-8")
+
 
 def generate_benchmark_fixtures() -> dict[str, Path]:
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -90,6 +107,11 @@ def generate_benchmark_fixtures() -> dict[str, Path]:
     for label, w, h, fps, dur in cases:
         clean_file = FIXTURES_DIR / f"benchmark_clean_{label}.mp4"
         marked_file = FIXTURES_DIR / f"benchmark_{label}.mp4"
+        truth_file = FIXTURES_DIR / f"benchmark_{label}.truth.json"
+
+        # Always ensure truth JSON exists
+        truth = compute_fixture_truth(w, h, profile="48")
+        truth_file.write_text(json.dumps(truth, indent=2), encoding="utf-8")
 
         if not clean_file.exists():
             print(f"Generating clean fixture {label} ({w}x{h} @ {fps}fps, {dur}s)...")
@@ -112,6 +134,10 @@ def generate_benchmark_fixtures() -> dict[str, Path]:
     # VFR fixture case
     vfr_clean = FIXTURES_DIR / "benchmark_clean_vfr.mp4"
     vfr_marked = FIXTURES_DIR / "benchmark_vfr.mp4"
+    vfr_truth = FIXTURES_DIR / "benchmark_vfr.truth.json"
+    truth_vfr = compute_fixture_truth(1920, 1080, profile="48")
+    vfr_truth.write_text(json.dumps(truth_vfr, indent=2), encoding="utf-8")
+
     if not vfr_marked.exists():
         print("Generating VFR benchmark fixture...")
         seg1 = FIXTURES_DIR / "benchmark_clean_1080p30.mp4"
@@ -130,7 +156,7 @@ def generate_benchmark_fixtures() -> dict[str, Path]:
         apply_watermark_to_video(vfr_clean, vfr_marked, 1920, 1080, profile="48")
 
     results["vfr"] = vfr_marked
-    print(f"✓ All Phase 3 benchmark fixtures ready in {FIXTURES_DIR}")
+    print(f"✓ All Phase 3 benchmark fixtures and truth JSONs ready in {FIXTURES_DIR}")
     return results
 
 if __name__ == "__main__":
