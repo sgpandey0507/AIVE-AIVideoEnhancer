@@ -1,12 +1,13 @@
 """
 MIDYIM Phase 3 — Gate 12: 300-Frame Unique-Frame Temporal Correctness Gate
-Verifies that batching WebGPU queue sync (every 8 frames) does NOT introduce:
+Verifies that batching WebGPU queue sync (every 8 frames) + explicit final GPU drain does NOT introduce:
 - frame ordering shift (frame N corresponds to source frame N)
 - duplicated / stale frames
 - missing tail frames
 - out-of-order frame emission
 
-Checks all 300 frames and explicit batch boundary frames (7, 8, 9, 15, 16, 17, 291..299).
+Decodes a 9-bit binary identity grid + text label from every decoded frame (0..299)
+and explicitly asserts batch boundary decoded frame IDs (7, 8, 9, 15, 16, 17, 23..25 ... 291..299).
 """
 
 import sys
@@ -59,10 +60,9 @@ def find_worker_js() -> str:
 def generate_300frame_numbered_fixture() -> Path:
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
     fix_path = FIXTURES_DIR / "fixture_300frames_numbered.mp4"
-    if fix_path.exists():
-        return fix_path
 
-    print("Generating 300-frame unique numbered video fixture...")
+    # Always recreate fixture to ensure binary identity grid is present
+    print("Generating 300-frame unique numbered video fixture with binary ID grid...")
     w, h, fps = 1920, 1080, 30.0
     num_frames = 300
 
@@ -71,15 +71,25 @@ def generate_300frame_numbered_fixture() -> Path:
     writer = cv2.VideoWriter(str(temp_avi), fourcc, fps, (w, h))
 
     for i in range(num_frames):
-        # Create solid background with unique color gradient per frame
+        # Background gradient per frame
         bg_color = (int((i * 7) % 255), int((i * 13) % 255), int((i * 19) % 255))
         frame = np.full((h, w, 3), bg_color, dtype=np.uint8)
 
-        # Draw large prominent unique frame number string at (150, 200)
+        # 1. High-contrast Machine-Readable 9-Bit Frame Identity Grid at (50, 50)
+        # 9 bits encoding frame index 0..299
+        for bit in range(9):
+            val = (i >> bit) & 1
+            color = (255, 255, 255) if val == 1 else (0, 0, 0)
+            bx = 50 + bit * 30
+            cv2.rectangle(frame, (bx, 50), (bx + 28, 80), color, -1)
+            # White border around each bit box for clear contrast separation
+            cv2.rectangle(frame, (bx, 50), (bx + 28, 80), (128, 128, 128), 1)
+
+        # 2. Human-Readable FRAME_### Text Label
         label = f"FRAME_{i:03d}"
         cv2.putText(frame, label, (150, 200), cv2.FONT_HERSHEY_SIMPLEX, 3.5, (255, 255, 255), 8, cv2.LINE_AA)
 
-        # Add synthetic watermark ROI at bottom right (1776, 936, 48, 48)
+        # 3. Watermark ROI at (1776, 936, 48, 48)
         from backend.services.reverse_alpha_remover import reverse_alpha_remover
         alpha_map = reverse_alpha_remover.get_alpha_map(48, 48, profile="48")
         if alpha_map.ndim == 2:
@@ -120,6 +130,20 @@ def generate_300frame_numbered_fixture() -> Path:
     sine_audio.unlink(missing_ok=True)
     print(f"Generated 300-frame fixture at {fix_path}")
     return fix_path
+
+
+def decode_frame_id_from_image(frame: np.ndarray) -> int:
+    """Decodes 9-bit binary grid from frame at (50, 50)."""
+    if frame is None:
+        return -1
+    frame_id = 0
+    for bit in range(9):
+        bx = 50 + bit * 30 + 14
+        sample_pixel = frame[65, bx]
+        intensity = np.mean(sample_pixel)
+        bit_val = 1 if intensity > 128 else 0
+        frame_id |= (bit_val << bit)
+    return frame_id
 
 
 @pytest.mark.anyio
@@ -221,82 +245,96 @@ async def test_300frame_temporal_correctness_gate():
     out_file = FIXTURES_DIR / "output_temporal_300frames.mp4"
     out_file.write_bytes(out_bytes)
 
-    # 1. Probe decoded video frame count
+    # 1. Probe decoded video frame count via ffprobe
     probe_cmd = [FFPROBE, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(out_file)]
     probe_info = json.loads(subprocess.run(probe_cmd, capture_output=True, text=True, check=True).stdout)
-    v_stream = next(s for s in probe_info["streams"] if s["codec_type"] == "video")
     out_dur = float(probe_info["format"]["duration"])
     assert abs(out_dur - 10.0) < 0.3, f"Output duration mismatch: {out_dur}s"
 
-    # 2. Decode all frames and verify unique frame text identity
-    cap_src = cv2.VideoCapture(str(fix_path))
+    # 2. Decode every single frame and extract exact 9-bit machine-readable frame ID
     cap_out = cv2.VideoCapture(str(out_file))
 
-    missing_frames = 0
-    duplicate_frames = 0
-    out_of_order_frames = 0
-    stale_mismatches = 0
-
-    batch_boundary_checks = {
-        "7_8_9": True,
-        "15_16_17": True,
-        "23_24_25": True,
-        "final_group": True,
-    }
-
-    decoded_frames_count = 0
-
-    for i in range(300):
-        ret_s, frame_src = cap_src.read()
-        ret_o, frame_out = cap_out.read()
-
-        if not ret_o or frame_out is None:
-            missing_frames += 1
-            continue
-
-        decoded_frames_count += 1
-
-        # Evaluate text box ROI at (150, 150, 600, 100)
-        roi_src = frame_src[150:250, 150:750].astype(np.float32)
-        roi_out = frame_out[150:250, 150:750].astype(np.float32)
-
-        # MAE between output frame i and source frame i
-        diff_curr = np.mean(np.abs(roi_src - roi_out))
-
-        # Check frame identity match (MAE < 15.0 for compressed video)
-        if diff_curr > 20.0:
-            stale_mismatches += 1
-            if i in [7, 8, 9, 15, 16, 17, 23, 24, 25]:
-                batch_boundary_checks["7_8_9"] = False
-
-        if i >= 291 and diff_curr > 20.0:
-            batch_boundary_checks["final_group"] = False
-
-    cap_src.release()
+    decoded_ids = []
+    while cap_out.isOpened():
+        ret, frame = cap_out.read()
+        if not ret or frame is None:
+            break
+        fid = decode_frame_id_from_image(frame)
+        decoded_ids.append(fid)
     cap_out.release()
 
-    print(f"\n300-Frame Temporal Correctness Results:")
-    print(f" Total Decoded Frames: {decoded_frames_count} / 300")
-    print(f" Missing Frames:       {missing_frames}")
-    print(f" Duplicate Frames:     {duplicate_frames}")
-    print(f" Out-of-Order Frames:   {out_of_order_frames}")
-    print(f" Stale Mismatches:     {stale_mismatches}")
-    print(f" Batch Boundary Checks:{batch_boundary_checks}")
+    total_decoded = len(decoded_ids)
+    expected_set = set(range(300))
+    decoded_set = set(decoded_ids)
 
-    assert decoded_frames_count == 300, f"Decoded frame count mismatch: {decoded_frames_count} != 300"
-    assert missing_frames == 0, f"Missing frames detected: {missing_frames}"
-    assert duplicate_frames == 0, f"Duplicate frames detected: {duplicate_frames}"
-    assert out_of_order_frames == 0, f"Out of order frames detected: {out_of_order_frames}"
-    assert stale_mismatches == 0, f"Stale frame mismatches detected: {stale_mismatches}"
-    assert all(batch_boundary_checks.values()), f"Batch boundary check failed: {batch_boundary_checks}"
+    missing_ids = expected_set - decoded_set
+    missing_count = len(missing_ids)
 
-    print("\n✓ 300-Frame Temporal Correctness Gate PASSED 100%")
+    # Duplicate IDs: occurrences beyond first
+    seen = set()
+    duplicates_count = 0
+    for fid in decoded_ids:
+        if fid in seen:
+            duplicates_count += 1
+        else:
+            seen.add(fid)
+
+    # Out-of-order IDs: count of indices k where decoded_ids[k] < decoded_ids[k-1]
+    out_of_order_count = 0
+    for k in range(1, len(decoded_ids)):
+        if decoded_ids[k] < decoded_ids[k-1]:
+            out_of_order_count += 1
+
+    # Stale IDs: count of indices k where decoded_ids[k] != k
+    stale_count = 0
+    for k in range(len(decoded_ids)):
+        if decoded_ids[k] != k:
+            stale_count += 1
+
+    # Explicit Batch-Boundary Decoded ID Assertions
+    batch_boundary_results = {}
+
+    # Check boundaries 7, 8, 9; 15, 16, 17; 23, 24, 25 ... up to 291..299
+    boundaries_to_check = [
+        [7, 8, 9],
+        [15, 16, 17],
+        [23, 24, 25],
+        [31, 32, 33],
+        [291, 292, 293, 294, 295, 296, 297, 298, 299],
+    ]
+
+    for group in boundaries_to_check:
+        group_label = f"frames_{group[0]}_to_{group[-1]}"
+        group_pass = all(decoded_ids[idx] == idx for idx in group if idx < total_decoded)
+        batch_boundary_results[group_label] = {
+            "passed": group_pass,
+            "actual_ids": [decoded_ids[idx] if idx < total_decoded else None for idx in group]
+        }
+
+    print(f"\n=== 300-FRAME TEMPORAL CORRECTNESS DECODED ID RESULTS ===")
+    print(f" Total Decoded Frames: {total_decoded} / 300")
+    print(f" Exact Sequence Match: {decoded_ids == list(range(300))}")
+    print(f" Missing IDs Count:   {missing_count} ({sorted(list(missing_ids))[:5]}...)")
+    print(f" Duplicate IDs Count: {duplicates_count}")
+    print(f" Out-of-Order Count:  {out_of_order_count}")
+    print(f" Stale IDs Count:     {stale_count}")
+    print(f" Batch Boundaries:    {batch_boundary_results}")
+
+    assert total_decoded == 300, f"Decoded frame count mismatch: {total_decoded} != 300"
+    assert decoded_ids == list(range(300)), f"Decoded frame ID sequence mismatch! First 10: {decoded_ids[:10]}"
+    assert missing_count == 0, f"Missing IDs detected: {missing_count}"
+    assert duplicates_count == 0, f"Duplicate IDs detected: {duplicates_count}"
+    assert out_of_order_count == 0, f"Out-of-order frame emission detected: {out_of_order_count}"
+    assert stale_count == 0, f"Stale frame ID mismatches detected: {stale_count}"
+
+    print("\n✓ 300-FRAME TEMPORAL CORRECTNESS GATE PASSED (100% Exact Sequence [0..299])")
     return {
-        "missing": missing_frames,
-        "duplicates": duplicate_frames,
-        "out_of_order": out_of_order_frames,
-        "stale_mismatches": stale_mismatches,
-        "batch_boundary_checks": batch_boundary_checks,
+        "decoded_count": total_decoded,
+        "missing": missing_count,
+        "duplicates": duplicates_count,
+        "out_of_order": out_of_order_count,
+        "stale": stale_count,
+        "batch_boundaries": batch_boundary_results,
     }
 
 

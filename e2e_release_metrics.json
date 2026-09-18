@@ -13,8 +13,8 @@
       "audio": "aac",
       "duration": 10.0,
       "encoded_frames": 300,
-      "wall_time_sec": 2.1724491119384766,
-      "fps": 138.09299299642052,
+      "wall_time_sec": 2.05344295501709,
+      "fps": 146.096096444765,
       "mae": 3.5232927799224854,
       "rmse": 6.132565975189209,
       "psnr": 32.37795760997321,
@@ -47,8 +47,8 @@
       "reverse_alpha_passes": 300,
       "lanczos_h_passes": 300,
       "lanczos_v_passes": 300,
-      "wall_time_sec": 8.142167806625366,
-      "fps": 36.84522440766781
+      "wall_time_sec": 8.226726770401001,
+      "fps": 36.466508293355766
     }
   },
   "network": {

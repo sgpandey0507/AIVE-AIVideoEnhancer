@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-18T12:31:15Z
+Generated at: 2026-09-18T13:36:23Z
 
 ---
 
@@ -37,8 +37,8 @@ Generated at: 2026-09-18T12:31:15Z
 | **Resolution & Codec** | `1920x1080` • `H264` |
 | **Audio Stream** | `AAC` Direct Sample Passthrough |
 | **Encoded Frames** | `300` frames |
-| **Wall-Clock Processing Time** | `2.17` seconds |
-| **Processing Speed** | `138.1` FPS |
+| **Wall-Clock Processing Time** | `2.05` seconds |
+| **Processing Speed** | `146.1` FPS |
 
 ### B. 4K Upscale E2E Pipeline Performance
 
@@ -46,8 +46,8 @@ Generated at: 2026-09-18T12:31:15Z
 |---|---|
 | **Output Resolution** | `3840x2160` (3840x2160 UHD) |
 | **GPU Pass Counters** | `ReverseAlpha: 300` • `LanczosH: 300` • `LanczosV: 300` |
-| **Wall-Clock Processing Time** | `8.14` seconds |
-| **4K Processing Speed** | `36.8` FPS |
+| **Wall-Clock Processing Time** | `8.23` seconds |
+| **4K Processing Speed** | `36.5` FPS |
 
 ### C. Real Frame Auto-Detection & Ground Truth Parity
 
