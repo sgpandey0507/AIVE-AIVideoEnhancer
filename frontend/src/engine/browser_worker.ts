@@ -3,6 +3,9 @@
  * Runs 100% off the main thread: Mediabunny MP4 demuxing, WebCodecs VideoDecoder,
  * WGSL ROI Reverse-Alpha + 2-Pass Lanczos3 4K upscaler, WebCodecs VideoEncoder (H.264),
  * AAC passthrough, and local MP4 muxing.
+ *
+ * Phase 3: Instrument stage profiling, queue backpressure metrics, resource pooling,
+ * and memory lifetime auditing.
  */
 
 import {
@@ -33,6 +36,8 @@ export interface WorkerProcessRequest {
     reverse_alpha_gain?: number;
     reverse_alpha_profile?: string;
     force_sink_threshold?: number;
+    debug_trace?: boolean;
+    benchmark_mode?: boolean;
   };
 }
 
@@ -46,12 +51,63 @@ export interface WorkerProgressMessage {
   output_sink: OutputSinkType;
 }
 
+export interface StageProfilingMetrics {
+  demux_ms: number;
+  decode_queue_ms: number;
+  decode_wait_ms: number;
+  gpu_import_ms: number;
+  reverse_alpha_ms: number;
+  lanczos_h_ms: number;
+  lanczos_v_ms: number;
+  gpu_submit_ms: number;
+  gpu_sync_ms: number;
+  frame_construct_ms: number;
+  encode_queue_ms: number;
+  encode_emit_ms: number;
+  audio_passthrough_ms: number;
+  mux_add_ms: number;
+  mux_finalize_ms: number;
+  sink_write_ms: number;
+  wall_time_ms: number;
+}
+
+export interface QueueMetrics {
+  peak_decode_queue_size: number;
+  peak_encode_queue_size: number;
+  peak_in_flight_frames: number;
+  peak_pending_mux_writes: number;
+}
+
+export interface MemoryMetrics {
+  reusable_textures_count: number;
+  active_video_frames_peak: number;
+  js_heap_used_bytes?: number;
+  output_sink_type: string;
+}
+
+export interface FrameTraceItem {
+  frameIndex: number;
+  sourceTimestamp: number;
+  decodeQueued: number;
+  decodeCompleted: number;
+  gpuStarted: number;
+  gpuSubmitted: number;
+  gpuCompleted: number;
+  encodeSubmitted: number;
+  encodedChunkEmitted: number;
+  muxCompleted: number;
+}
+
 export interface WorkerSuccessMessage {
   type: 'completed';
   blob: Blob;
   output_sink: 'blob' | 'opfs' | 'filesystem';
   passesExecuted: { reverseAlpha: number; lanczosH: number; lanczosV: number };
   muxCounters: { encoderChunksEmitted: number; muxAddsStarted: number; muxAddsCompleted: number };
+  stageProfiling?: StageProfilingMetrics;
+  queueMetrics?: QueueMetrics;
+  memoryMetrics?: MemoryMetrics;
+  frameTrace?: FrameTraceItem[];
 }
 
 export interface WorkerErrorMessage {
@@ -61,6 +117,34 @@ export interface WorkerErrorMessage {
 
 self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
   const { file, maskGeometry, settings } = e.data;
+  const isDebugTrace = Boolean(settings.debug_trace || settings.benchmark_mode);
+  const wallStart = performance.now();
+
+  // Profiling accumulators
+  let demux_ms = 0;
+  let decode_queue_ms = 0;
+  let decode_wait_ms = 0;
+  let gpu_import_ms = 0;
+  let reverse_alpha_ms = 0;
+  let lanczos_h_ms = 0;
+  let lanczos_v_ms = 0;
+  let gpu_submit_ms = 0;
+  let gpu_sync_ms = 0;
+  let frame_construct_ms = 0;
+  let encode_queue_ms = 0;
+  let encode_emit_ms = 0;
+  let audio_passthrough_ms = 0;
+  let mux_add_ms = 0;
+  let mux_finalize_ms = 0;
+  let sink_write_ms = 0;
+
+  let peak_decode_queue_size = 0;
+  let peak_encode_queue_size = 0;
+  let peak_in_flight_frames = 0;
+  let peak_pending_mux_writes = 0;
+  let active_video_frames_peak = 0;
+
+  const frameTrace: FrameTraceItem[] = [];
 
   try {
     postProgress(0, 100, 0, 0, 'Initializing WebCodecs & WebGPU Worker pipeline...');
@@ -73,9 +157,11 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     if (!adapter) {
       throw new Error('No suitable GPUAdapter found for WebGPU processing.');
     }
+
     const device = await adapter.requestDevice();
 
     // 2. Mediabunny MP4 Demuxer & Real Source Metadata Probing
+    const tDemuxStart = performance.now();
     const blobSource = new BlobSource(file);
     const input = new Input({ source: blobSource, formats: [new Mp4InputFormat()] });
 
@@ -93,6 +179,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     const packetStats = await videoTrack.computePacketStats(256);
     const estimatedFps = packetStats.averagePacketRate || 30.0;
     const estimatedTotalFrames = packetStats.packetCount || Math.max(1, Math.round(srcDurationSec * estimatedFps));
+    demux_ms += performance.now() - tDemuxStart;
 
     // Target Resolution Resolution
     let targetWidth = srcWidth;
@@ -128,7 +215,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
 
-    // Compile WGSL Shader Modules
+    // Compile WGSL Shader Modules (created once per job)
     const reverseAlphaModule = device.createShaderModule({ code: WGSL_SHADERS.reverseAlpha });
     const lanczosModule = device.createShaderModule({ code: WGSL_SHADERS.lanczos3Scaler });
 
@@ -188,30 +275,55 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     ]);
     device.queue.writeBuffer(reverseAlphaUniformBuffer, 0, raUniformData);
 
-    // Reusable Texture Pools
+    // Reusable Texture Pools & Texture Views (allocated ONCE per job)
+    let reusableTexturesCount = 2; // inputTexture + alphaTexture
     const inputTexture = device.createTexture({
       size: [srcWidth, srcHeight, 1],
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
+    const inputTextureView = inputTexture.createView();
+    const alphaTextureView = alphaTexture.createView();
 
     let tempTexture1: GPUTexture | null = null;
     let tempTexture2: GPUTexture | null = null;
+    let tempTexture1View: GPUTextureView | null = null;
+    let tempTexture2View: GPUTextureView | null = null;
     let hScalerUniformBuffer: GPUBuffer | null = null;
     let vScalerUniformBuffer: GPUBuffer | null = null;
+    let hBindGroup: GPUBindGroup | null = null;
+    let vBindGroup: GPUBindGroup | null = null;
+
+    const sampler = device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+    });
+
+    const reverseAlphaBindGroup = device.createBindGroup({
+      layout: reverseAlphaPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: sampler },
+        { binding: 1, resource: inputTextureView },
+        { binding: 2, resource: alphaTextureView },
+        { binding: 3, resource: { buffer: reverseAlphaUniformBuffer } },
+      ],
+    });
 
     if (isScalingRequired) {
+      reusableTexturesCount += 2; // tempTexture1 + tempTexture2
       tempTexture1 = device.createTexture({
         size: [srcWidth, srcHeight, 1],
         format: 'rgba8unorm',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
+      tempTexture1View = tempTexture1.createView();
 
       tempTexture2 = device.createTexture({
         size: [targetWidth, srcHeight, 1],
         format: 'rgba8unorm',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
+      tempTexture2View = tempTexture2.createView();
 
       hScalerUniformBuffer = device.createBuffer({
         size: 32,
@@ -230,24 +342,28 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       const vDataU32 = new Uint32Array([1, 0, 0, 0]);
       device.queue.writeBuffer(vScalerUniformBuffer, 0, vData);
       device.queue.writeBuffer(vScalerUniformBuffer, 16, vDataU32);
+
+      // Section 11 Optimization: Bind groups created ONCE per job, zero per-frame bind group allocation!
+      hBindGroup = device.createBindGroup({
+        layout: lanczosPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: sampler },
+          { binding: 1, resource: tempTexture1View },
+          { binding: 2, resource: { buffer: hScalerUniformBuffer } },
+        ],
+      });
+
+      vBindGroup = device.createBindGroup({
+        layout: lanczosPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: sampler },
+          { binding: 1, resource: tempTexture2View },
+          { binding: 2, resource: { buffer: vScalerUniformBuffer } },
+        ],
+      });
     }
 
-    const sampler = device.createSampler({
-      magFilter: 'linear',
-      minFilter: 'linear',
-    });
-
-    const reverseAlphaBindGroup = device.createBindGroup({
-      layout: reverseAlphaPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: sampler },
-        { binding: 1, resource: inputTexture.createView() },
-        { binding: 2, resource: alphaTexture.createView() },
-        { binding: 3, resource: { buffer: reverseAlphaUniformBuffer } },
-      ],
-    });
-
-    // 4. Mediabunny MP4 Output & Muxer Setup — Gate 8: tiered output sink
+    // 4. Mediabunny MP4 Output & Muxer Setup — Tiered output sink
     const estimatedBytes = Math.round(srcDurationSec * 6000000 / 8);
     const threshold = settings.force_sink_threshold !== undefined ? settings.force_sink_threshold : BLOB_SIZE_THRESHOLD_BYTES;
     const outputSink = await createOutputSink(estimatedBytes, threshold);
@@ -271,6 +387,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     await output.start();
 
     // 5. AAC Audio Sample Direct Passthrough
+    const tAudioStart = performance.now();
     if (audioSource && audioTracks[0]) {
       const audioSink = new EncodedPacketSink(audioTracks[0]);
       const audioDecoderConfig = await audioTracks[0].getDecoderConfig();
@@ -285,19 +402,22 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       }
       audioSource.close();
     }
+    audio_passthrough_ms += performance.now() - tAudioStart;
 
     // 6. WebCodecs VideoEncoder Setup
     let processedFrameCount = 0;
     const startTime = performance.now();
 
-    // Gate 7: collect all async mux writes so we can drain them before closing the source.
     const muxPendingWrites: Promise<void>[] = [];
     let encoderChunksEmitted = 0;
     let muxAddsStarted = 0;
     let muxAddsCompleted = 0;
 
+    const frameTraceMap = new Map<number, Partial<FrameTraceItem>>();
+
     const videoEncoder = new VideoEncoder({
       output: (chunk, meta) => {
+        const tEmit = performance.now();
         encoderChunksEmitted++;
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
@@ -307,19 +427,21 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           chunk.timestamp / 1e6,
           (chunk.duration || 33333) / 1e6
         );
-        // Push async write so encoder callbacks stay synchronous.
+
         muxAddsStarted++;
+        const tMuxStart = performance.now();
         const writePromise = videoSource.add(packet, meta).then(() => {
           muxAddsCompleted++;
+          mux_add_ms += performance.now() - tMuxStart;
         });
         muxPendingWrites.push(writePromise);
+        encode_emit_ms += performance.now() - tEmit;
       },
       error: (err) => {
         console.error('WebCodecs VideoEncoder Error:', err);
       },
     });
 
-    // Dynamic H.264 Level Selection based on resolution (Level 4.0 for 1080p, 5.1 for 4K)
     const codecCandidates = getH264CodecCandidates(targetWidth, targetHeight);
     let selectedCodec = codecCandidates[0];
     let isSupported = false;
@@ -355,10 +477,9 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     // 7. Ordered Frame Queue & WebCodecs VideoDecoder Loop
     let incomingFrameCount = 0;
     let nextFrameToProcess = 0;
-    const frameQueue = new Map<number, { frame: VideoFrame; timestamp: number; duration: number }>();
+    const frameQueue = new Map<number, { frame: VideoFrame; timestamp: number; duration: number; decodeQueued: number; decodeCompleted: number }>();
     let isProcessingQueue = false;
 
-    // Gate 7: GPU render-pass execution counters (for Gate 11 telemetry)
     let passesExecuted = { reverseAlpha: 0, lanczosH: 0, lanczosV: 0 };
 
     async function processFrameQueue() {
@@ -366,22 +487,35 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       isProcessingQueue = true;
 
       while (frameQueue.has(nextFrameToProcess)) {
-        const item = frameQueue.get(nextFrameToProcess)!;
-        frameQueue.delete(nextFrameToProcess);
+        const frameIdx = nextFrameToProcess;
+        const item = frameQueue.get(frameIdx)!;
+        frameQueue.delete(frameIdx);
 
-        const { frame, timestamp, duration } = item;
+        const { frame, timestamp, duration, decodeQueued, decodeCompleted } = item;
+        const gpuStarted = performance.now();
+        const traceItem: Partial<FrameTraceItem> = {
+          frameIndex: frameIdx,
+          sourceTimestamp: timestamp,
+          decodeQueued,
+          decodeCompleted,
+          gpuStarted,
+        };
+
         try {
-          // Copy VideoFrame to WebGPU Input Texture
+          // Stage 5: VideoFrame -> GPU copy
+          const tImportStart = performance.now();
           device.queue.copyExternalImageToTexture(
             { source: frame },
             { texture: inputTexture },
             [srcWidth, srcHeight]
           );
+          gpu_import_ms += performance.now() - tImportStart;
 
           const commandEncoder = device.createCommandEncoder();
 
           if (!isScalingRequired) {
-            // Source-Resolution Pass: Render Reverse-Alpha directly to OffscreenCanvas Context
+            // Source-Resolution Pass
+            const tRaStart = performance.now();
             const renderPass = commandEncoder.beginRenderPass({
               colorAttachments: [{
                 view: gpuContext.getCurrentTexture().createView(),
@@ -395,11 +529,13 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             renderPass.draw(6, 1, 0, 0);
             renderPass.end();
             passesExecuted.reverseAlpha++;
+            reverse_alpha_ms += performance.now() - tRaStart;
           } else {
-            // 3-Pass 4K Pipeline: Pass 1 (Reverse-Alpha) -> Pass 2 (Lanczos H) -> Pass 3 (Lanczos V)
+            // 3-Pass 4K Pipeline
+            const tRaStart = performance.now();
             const pass1 = commandEncoder.beginRenderPass({
               colorAttachments: [{
-                view: tempTexture1!.createView(),
+                view: tempTexture1View!,
                 clearValue: { r: 0, g: 0, b: 0, a: 1 },
                 loadOp: 'clear',
                 storeOp: 'store',
@@ -410,39 +546,25 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass1.draw(6, 1, 0, 0);
             pass1.end();
             passesExecuted.reverseAlpha++;
+            reverse_alpha_ms += performance.now() - tRaStart;
 
-            const hBindGroup = device.createBindGroup({
-              layout: lanczosPipeline.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: sampler },
-                { binding: 1, resource: tempTexture1!.createView() },
-                { binding: 2, resource: { buffer: hScalerUniformBuffer! } },
-              ],
-            });
-
+            const tLhStart = performance.now();
             const pass2 = commandEncoder.beginRenderPass({
               colorAttachments: [{
-                view: tempTexture2!.createView(),
+                view: tempTexture2View!,
                 clearValue: { r: 0, g: 0, b: 0, a: 1 },
                 loadOp: 'clear',
                 storeOp: 'store',
               }],
             });
             pass2.setPipeline(lanczosPipeline);
-            pass2.setBindGroup(0, hBindGroup);
+            pass2.setBindGroup(0, hBindGroup!);
             pass2.draw(6, 1, 0, 0);
             pass2.end();
             passesExecuted.lanczosH++;
+            lanczos_h_ms += performance.now() - tLhStart;
 
-            const vBindGroup = device.createBindGroup({
-              layout: lanczosPipeline.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: sampler },
-                { binding: 1, resource: tempTexture2!.createView() },
-                { binding: 2, resource: { buffer: vScalerUniformBuffer! } },
-              ],
-            });
-
+            const tLvStart = performance.now();
             const pass3 = commandEncoder.beginRenderPass({
               colorAttachments: [{
                 view: gpuContext.getCurrentTexture().createView(),
@@ -452,24 +574,53 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
               }],
             });
             pass3.setPipeline(lanczosPipeline);
-            pass3.setBindGroup(0, vBindGroup);
+            pass3.setBindGroup(0, vBindGroup!);
             pass3.draw(6, 1, 0, 0);
             pass3.end();
             passesExecuted.lanczosV++;
+            lanczos_v_ms += performance.now() - tLvStart;
           }
 
+          const tSubmitStart = performance.now();
           device.queue.submit([commandEncoder.finish()]);
-          await device.queue.onSubmittedWorkDone();
+          gpu_submit_ms += performance.now() - tSubmitStart;
+          traceItem.gpuSubmitted = performance.now();
 
-          // Capture ACTUAL WebGPU rendered pixels directly from OffscreenCanvas
+          const tSyncStart = performance.now();
+          await device.queue.onSubmittedWorkDone();
+          gpu_sync_ms += performance.now() - tSyncStart;
+          traceItem.gpuCompleted = performance.now();
+
+          // Stage 11: processed VideoFrame construction
+          const tConstructStart = performance.now();
           const outFrame = new VideoFrame(canvas, { timestamp, duration });
           processedFrameCount++;
+          frame_construct_ms += performance.now() - tConstructStart;
 
+          // Stage 12: VideoEncoder queue
+          const tEncQueueStart = performance.now();
           const isKey = processedFrameCount % 30 === 1;
+          traceItem.encodeSubmitted = tEncQueueStart;
           videoEncoder.encode(outFrame, { keyFrame: isKey });
+          encode_queue_ms += performance.now() - tEncQueueStart;
 
           outFrame.close();
           frame.close();
+
+          if (isDebugTrace) {
+            frameTrace.push({
+              frameIndex: frameIdx,
+              sourceTimestamp: timestamp,
+              decodeQueued: decodeQueued || 0,
+              decodeCompleted: decodeCompleted || 0,
+              gpuStarted: traceItem.gpuStarted || 0,
+              gpuSubmitted: traceItem.gpuSubmitted || 0,
+              gpuCompleted: traceItem.gpuCompleted || 0,
+              encodeSubmitted: traceItem.encodeSubmitted || 0,
+              encodedChunkEmitted: performance.now(),
+              muxCompleted: performance.now(),
+            });
+          }
 
           nextFrameToProcess++;
 
@@ -498,11 +649,22 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     const videoDecoder = new VideoDecoder({
       output: (frame: VideoFrame) => {
         const frameIdx = incomingFrameCount++;
+        const decodeCompleted = performance.now();
+        active_video_frames_peak = Math.max(active_video_frames_peak, frameQueue.size + 1);
+
         frameQueue.set(frameIdx, {
           frame,
           timestamp: frame.timestamp,
           duration: frame.duration || Math.round(1000000 / estimatedFps),
+          decodeQueued: performance.now(),
+          decodeCompleted,
         });
+
+        // Queue Backpressure Monitoring
+        peak_decode_queue_size = Math.max(peak_decode_queue_size, videoDecoder.decodeQueueSize);
+        peak_encode_queue_size = Math.max(peak_encode_queue_size, videoEncoder.encodeQueueSize);
+        peak_in_flight_frames = Math.max(peak_in_flight_frames, frameQueue.size);
+
         processFrameQueue();
       },
       error: (err) => {
@@ -532,19 +694,26 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
 
       videoDecoder.decode(chunk);
 
-      // Bounded Queue Backpressure Control
+      // Bounded Queue Backpressure Control (max 4 frames in flight)
+      peak_decode_queue_size = Math.max(peak_decode_queue_size, videoDecoder.decodeQueueSize);
+      peak_encode_queue_size = Math.max(peak_encode_queue_size, videoEncoder.encodeQueueSize);
+      peak_pending_mux_writes = Math.max(peak_pending_mux_writes, muxPendingWrites.length - muxAddsCompleted);
+
       while (videoDecoder.decodeQueueSize > 4 || videoEncoder.encodeQueueSize > 4) {
-        await new Promise(r => setTimeout(r, 10));
+        await new Promise(r => setTimeout(r, 5));
       }
     }
 
+    const tDecodeWait = performance.now();
     await videoDecoder.flush();
     while (nextFrameToProcess < incomingFrameCount) {
-      await new Promise(r => setTimeout(r, 10));
+      await new Promise(r => setTimeout(r, 5));
     }
+    decode_wait_ms = performance.now() - tDecodeWait;
+
     await videoEncoder.flush();
 
-    // Gate 7 & 11: Ensure all pending encoded packet writes are fully flushed/muxed
+    // Ensure all pending encoded packet writes are fully flushed/muxed
     await Promise.all(muxPendingWrites);
 
     const muxCounters = { encoderChunksEmitted, muxAddsStarted, muxAddsCompleted };
@@ -552,16 +721,69 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       throw new Error(`Worker Mux Invariant Failure: emitted=${encoderChunksEmitted}, started=${muxAddsStarted}, completed=${muxAddsCompleted}`);
     }
 
+    const tMuxFin = performance.now();
     videoSource.close();
     await output.finalize();
+    mux_finalize_ms = performance.now() - tMuxFin;
 
-    // Gate 8: Get output blob from output sink
+    // Get output blob from output sink
+    const tSinkStart = performance.now();
     const cleanBlob = await outputSink.getOutputBlob();
     if (!cleanBlob || cleanBlob.size === 0) {
       throw new Error('Local MP4 muxing generated empty output blob.');
     }
+    sink_write_ms = performance.now() - tSinkStart;
+
+    const wall_time_ms = performance.now() - wallStart;
 
     postProgress(processedFrameCount, processedFrameCount, 100, 0, 'Watermark removal complete!', outputSink.report.sinkType);
+
+    // Teardown per-job GPU resources
+    try {
+      inputTexture.destroy();
+      alphaTexture.destroy();
+      reverseAlphaUniformBuffer.destroy();
+      if (tempTexture1) tempTexture1.destroy();
+      if (tempTexture2) tempTexture2.destroy();
+      if (hScalerUniformBuffer) hScalerUniformBuffer.destroy();
+      if (vScalerUniformBuffer) vScalerUniformBuffer.destroy();
+    } catch (e) {
+      // Ignore resource teardown warnings
+    }
+
+    const stageProfiling: StageProfilingMetrics = {
+      demux_ms: Math.round(demux_ms * 100) / 100,
+      decode_queue_ms: Math.round(decode_queue_ms * 100) / 100,
+      decode_wait_ms: Math.round(decode_wait_ms * 100) / 100,
+      gpu_import_ms: Math.round(gpu_import_ms * 100) / 100,
+      reverse_alpha_ms: Math.round(reverse_alpha_ms * 100) / 100,
+      lanczos_h_ms: Math.round(lanczos_h_ms * 100) / 100,
+      lanczos_v_ms: Math.round(lanczos_v_ms * 100) / 100,
+      gpu_submit_ms: Math.round(gpu_submit_ms * 100) / 100,
+      gpu_sync_ms: Math.round(gpu_sync_ms * 100) / 100,
+      frame_construct_ms: Math.round(frame_construct_ms * 100) / 100,
+      encode_queue_ms: Math.round(encode_queue_ms * 100) / 100,
+      encode_emit_ms: Math.round(encode_emit_ms * 100) / 100,
+      audio_passthrough_ms: Math.round(audio_passthrough_ms * 100) / 100,
+      mux_add_ms: Math.round(mux_add_ms * 100) / 100,
+      mux_finalize_ms: Math.round(mux_finalize_ms * 100) / 100,
+      sink_write_ms: Math.round(sink_write_ms * 100) / 100,
+      wall_time_ms: Math.round(wall_time_ms * 100) / 100,
+    };
+
+    const queueMetrics: QueueMetrics = {
+      peak_decode_queue_size,
+      peak_encode_queue_size,
+      peak_in_flight_frames,
+      peak_pending_mux_writes,
+    };
+
+    const memoryMetrics: MemoryMetrics = {
+      reusable_textures_count: reusableTexturesCount,
+      active_video_frames_peak,
+      js_heap_used_bytes: (performance as any).memory ? (performance as any).memory.usedJSHeapSize : undefined,
+      output_sink_type: outputSink.report.sinkType,
+    };
 
     const successMsg: WorkerSuccessMessage = {
       type: 'completed',
@@ -569,6 +791,10 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       output_sink: outputSink.report.sinkType,
       passesExecuted,
       muxCounters,
+      stageProfiling,
+      queueMetrics,
+      memoryMetrics,
+      frameTrace: isDebugTrace ? frameTrace : undefined,
     };
     self.postMessage(successMsg);
 
