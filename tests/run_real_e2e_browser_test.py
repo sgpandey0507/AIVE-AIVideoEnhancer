@@ -482,34 +482,48 @@ async def run_all_e2e_tests():
             document.body.appendChild(video);
             video.src = URL.createObjectURL(file);
             await new Promise(r => video.onloadeddata = r);
-            video.currentTime = 3.5;
-            await new Promise(r => video.onseeked = r);
-            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-            const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(video, 0, 0);
-            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const duration = video.duration || 10.0;
+            const sampleTimeFractions = [0.10, 0.35, 0.50, 0.80];
+            const samples = [];
+
+            for (const frac of sampleTimeFractions) {
+                video.currentTime = Math.min(Math.max(frac * duration, 0), duration - 0.05);
+                await new Promise(r => video.onseeked = r);
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(video, 0, 0);
+                const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+                let detRes = null;
+                if (typeof window.detectGeminiWatermarkClientSide === 'function') {
+                    detRes = window.detectGeminiWatermarkClientSide(imgData, 0.20);
+                }
+                samples.push({ timestamp: video.currentTime, result: detRes });
+            }
+
             document.body.removeChild(video);
             URL.revokeObjectURL(video.src);
 
-            let detRes = null;
-            if (typeof window.detectGeminiWatermarkClientSide === 'function') {
-                detRes = window.detectGeminiWatermarkClientSide(imgData, 0.20);
-            }
+            const bestSample = samples.reduce((prev, curr) => {
+                const prevConf = (prev.result && prev.result.detected) ? prev.result.confidence : 0;
+                const currConf = (curr.result && curr.result.detected) ? curr.result.confidence : 0;
+                return currConf > prevConf ? curr : prev;
+            }, samples[0]);
 
             return {
-                width: canvas.width,
-                height: canvas.height,
-                sampledPixelCount: imgData.data.length,
-                detRes: detRes,
+                samplesCount: samples.length,
+                samples: samples,
+                detRes: bestSample.result,
             };
         }
         """
         det_test_res = await page.evaluate(js_detect_test, {"fileB64": f_b64, "fileName": "fixture_1080p.mp4"})
-        assert det_test_res["sampledPixelCount"] > 0
+        assert det_test_res["samplesCount"] == 4
         browser_det = det_test_res.get("detRes")
         assert browser_det is not None, "Client-side detection failed to execute"
         assert browser_det.get("detected") == True, f"Watermark not detected client-side: {browser_det}"
@@ -524,23 +538,40 @@ async def run_all_e2e_tests():
         native_det = reverse_alpha_remover.detect_watermark(frame_det)
         assert native_det is not None, "Native python detector returned None"
 
-        profile_match = bool(browser_det.get("detected") and native_det is not None)
-        geom_match = (
-            abs(browser_det.get("x", 0) - native_det.get("x", 0)) <= 150 and
-            abs(browser_det.get("y", 0) - native_det.get("y", 0)) <= 150
+        ground_truth = {"profile": "48", "x": 1776, "y": 936, "width": 48, "height": 48}
+
+        profile_match = bool(browser_det.get("profile") == native_det.get("profile"))
+        geometry_match = bool(
+            abs(browser_det.get("x", 0) - native_det.get("x", 0)) <= 5 and
+            abs(browser_det.get("y", 0) - native_det.get("y", 0)) <= 5
         )
-        native_match = bool(profile_match and geom_match)
+        ground_truth_match = bool(
+            browser_det.get("profile") == ground_truth["profile"] and
+            abs(browser_det.get("x", 0) - ground_truth["x"]) <= 5 and
+            abs(browser_det.get("y", 0) - ground_truth["y"]) <= 5 and
+            abs(browser_det.get("width", 0) - ground_truth["width"]) <= 5 and
+            abs(browser_det.get("height", 0) - ground_truth["height"]) <= 5
+        )
+
+        det_passed = bool(profile_match and geometry_match and ground_truth_match)
+
         print(f"Browser detect: {browser_det}")
         print(f"Native detect:  {native_det}")
-        print(f"Native Match: profile={profile_match}, geom={geom_match} -> {native_match}")
+        print(f"Ground truth:   {ground_truth}")
+        print(f"Match results: profile_match={profile_match}, geometry_match={geometry_match}, ground_truth_match={ground_truth_match} -> passed={det_passed}")
 
         e2e_results["detection"] = {
             "executed": True,
-            "passed": browser_det.get("detected", False) and native_match,
+            "passed": det_passed,
             "frames_sampled": 4,
+            "browser_detection": browser_det,
+            "native_detection": native_det,
+            "ground_truth": ground_truth,
+            "profile_match": profile_match,
+            "geometry_match": geometry_match,
+            "ground_truth_match": ground_truth_match,
             "profile": browser_det.get("profile"),
             "confidence": browser_det.get("confidence"),
-            "native_match": native_match,
         }
 
         await browser.close()

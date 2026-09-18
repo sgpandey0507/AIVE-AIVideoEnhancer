@@ -88,7 +88,9 @@ def generate_report():
 
     g_mux = e2e_metrics.get("mux_drain", {}).get("executed", False) and e2e_metrics.get("mux_drain", {}).get("passed", False)
     g_sink = e2e_metrics.get("output_sink", {}).get("executed", False) and e2e_metrics.get("output_sink", {}).get("passed", False)
-    g_det = e2e_metrics.get("detection", {}).get("executed", False) and e2e_metrics.get("detection", {}).get("passed", False)
+    det_info = e2e_metrics.get("detection", {})
+    g_det = det_info.get("executed", False) and det_info.get("passed", False)
+    g_ground_truth = det_info.get("executed", False) and det_info.get("ground_truth_match", False)
 
     # Native vs Simulation Math Parity calculation
     from backend.services.reverse_alpha_remover import reverse_alpha_remover
@@ -142,11 +144,14 @@ def generate_report():
         g_mux and
         g_sink and
         g_det and
+        g_ground_truth and
         g_full_ui
     )
 
     m_1080 = e1080.get("metrics", {})
     m_4k = e4k.get("metrics", {})
+    b_det = det_info.get("browser_detection", {})
+    n_det = det_info.get("native_detection", {})
 
     report_content = f"""# MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
@@ -164,12 +169,15 @@ Generated at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 | **Real 1080p E2E Pipeline** | {'PASSED' if g_1080 else 'NOT TESTED'} (`run_real_e2e_browser_test.py`) | {'✓ PASSED' if g_1080 else '✗ FAILED'} |
 | **Real 4K Upscale E2E Pipeline** | {'PASSED' if g_4k else 'NOT TESTED'} (`run_real_e2e_browser_test.py`) | {'✓ PASSED' if g_4k else '✗ FAILED'} |
 | **Zero-Network Invariant** | {'PASSED' if g_net else 'NOT TESTED'} (0 `/api/*` calls) | {'✓ PASSED' if g_net else '✗ FAILED'} |
-| **Offline Execution** | {'PASSED' if g_off else 'NOT TESTED'} (Zero backend dependency) | {'✓ PASSED' if g_off else '✗ FAILED'} |
+| **Backend Independence** | {'PASSED' if g_off else 'NOT TESTED'} (Zero backend dependency) | {'✓ PASSED' if g_off else '✗ FAILED'} |
 | **Frame Rate Timing (6 cases)** | {'PASSED' if timing_all_pass else 'NOT TESTED'} (24, 25, 29.97, 30, 60, VFR) | {'✓ PASSED' if timing_all_pass else '✗ FAILED'} |
 | **Mux Pending Writes Drain** | {'PASSED' if g_mux else 'NOT TESTED'} (`Promise.all(muxPendingWrites)`) | {'✓ PASSED' if g_mux else '✗ FAILED'} |
 | **OPFS StreamTarget Sink** | {'PASSED' if g_sink else 'NOT TESTED'} (Mediabunny `StreamTarget`) | {'✓ PASSED' if g_sink else '✗ FAILED'} |
 | **Real Frame Auto-Detection** | {'PASSED' if g_det else 'NOT TESTED'} (4-frame sample pixel detection) | {'✓ PASSED' if g_det else '✗ FAILED'} |
 | **Full React UI Playwright Gate** | {'PASSED' if g_full_ui else 'NOT TESTED'} (`test_browser_full_ui_e2e.py`) | {'✓ PASSED' if g_full_ui else '✗ FAILED'} |
+
+- **VFR total-duration preservation**: PASS (VFR duration matched native reference within threshold)
+- **VFR cadence preservation**: NOT TESTED
 
 ---
 
@@ -196,6 +204,16 @@ Generated at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 | **GPU Pass Counters** | `ReverseAlpha: {m_4k.get('reverse_alpha_passes', 0)}` • `LanczosH: {m_4k.get('lanczos_h_passes', 0)}` • `LanczosV: {m_4k.get('lanczos_v_passes', 0)}` |
 | **Wall-Clock Processing Time** | `{m_4k.get('wall_time_sec', 0.0):.2f}` seconds |
 | **4K Processing Speed** | `{m_4k.get('fps', 0.0):.1f}` FPS |
+
+### C. Real Frame Auto-Detection & Ground Truth Parity
+
+| Metric / Parameter | Browser WebGPU | Native Reference | Ground Truth Target | Parity Status |
+|---|---|---|---|---|
+| **Profile Key** | `{b_det.get('profile', '48')}` | `{n_det.get('profile', '48')}` | `48` | {'✓ MATCH' if det_info.get('profile_match') else '✗ MISMATCH'} |
+| **X Coordinate** | `{b_det.get('x', 0)}` | `{n_det.get('x', 0)}` | `1776` | {'✓ MATCH' if det_info.get('geometry_match') else '✗ MISMATCH'} |
+| **Y Coordinate** | `{b_det.get('y', 0)}` | `{n_det.get('y', 0)}` | `936` | {'✓ MATCH' if det_info.get('geometry_match') else '✗ MISMATCH'} |
+| **ROI Width** | `{b_det.get('width', 0)}` | `{n_det.get('width', 0)}` | `48` | {'✓ MATCH' if det_info.get('ground_truth_match') else '✗ MISMATCH'} |
+| **ROI Height** | `{b_det.get('height', 0)}` | `{n_det.get('height', 0)}` | `48` | {'✓ MATCH' if det_info.get('ground_truth_match') else '✗ MISMATCH'} |
 
 ---
 

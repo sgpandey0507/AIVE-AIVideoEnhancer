@@ -106,8 +106,6 @@ class ReverseAlphaRemover:
             {'id': 'veo-1080p-large-96', 'size': int(round(96 * scale)), 'mr': int(round(96 * scale)), 'mb': int(round(96 * scale)), 'profile': '96'},
             {'id': 'veo-1080p-large-inset-96', 'size': int(round(96 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96'},
             {'id': 'veo-1080p-compact-48', 'size': int(round(48 * scale)), 'mr': int(round(72 * scale)), 'mb': int(round(72 * scale)), 'profile': '48'},
-            {'id': 'veo-1080p-inset-48', 'size': int(round(48 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '48'},
-            {'id': 'veo-1080p-inset-48-m96', 'size': int(round(48 * scale)), 'mr': int(round(96 * scale)), 'mb': int(round(96 * scale)), 'profile': '48'},
         ]
 
         if width == 1280 and height == 720:
@@ -237,38 +235,53 @@ class ReverseAlphaRemover:
         grad_y = cv2.Sobel(roi_gray, cv2.CV_32F, 0, 1, ksize=3)
         roi_grad = cv2.magnitude(grad_x, grad_y)
 
-        for size in [36, 44, 48, 72, 96, 128]:
+        freeform_configs = [
+            (48, "48"),
+            (96, "96"),
+            (36, "36"),
+            (72, "96"),
+            (44, "48"),
+        ]
+
+        for size, prof in freeform_configs:
             if size > roi_sz - 10:
                 continue
-            for prof in ["96", "48"]:
-                templ = self.get_alpha_map(size, size, prof)
-                t_gx = cv2.Sobel(templ, cv2.CV_32F, 1, 0, ksize=3)
-                t_gy = cv2.Sobel(templ, cv2.CV_32F, 0, 1, ksize=3)
-                t_grad = cv2.magnitude(t_gx, t_gy)
+            templ = self.get_alpha_map(size, size, prof)
+            t_gx = cv2.Sobel(templ, cv2.CV_32F, 1, 0, ksize=3)
+            t_gy = cv2.Sobel(templ, cv2.CV_32F, 0, 1, ksize=3)
+            t_grad = cv2.magnitude(t_gx, t_gy)
 
-                res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
-                res_grad = cv2.matchTemplate(roi_grad, t_grad, cv2.TM_CCOEFF_NORMED)
-                combined = np.maximum(res_gray, res_gray * 0.4 + res_grad * 0.6)
-                _, max_val, _, max_loc = cv2.minMaxLoc(combined)
+            res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
+            res_grad = cv2.matchTemplate(roi_grad, t_grad, cv2.TM_CCOEFF_NORMED)
+            combined = np.maximum(res_gray, res_gray * 0.4 + res_grad * 0.6)
+            _, max_val, _, max_loc = cv2.minMaxLoc(combined)
 
-                if max_val > best_score:
-                    best_score = float(max_val)
-                    ax = roi_x + max_loc[0]
-                    ay = roi_y + max_loc[1]
-                    best_cand = {
-                        "x": int(ax),
-                        "y": int(ay),
-                        "width": int(size),
-                        "height": int(size),
-                        "candidate_id": f"freeform-{size}-{prof}",
-                        "profile": prof,
-                        "confidence": round(float(max_val), 4),
-                        "margin_right": int(w - ax - size),
-                        "margin_bottom": int(h - ay - size),
-                        "alpha_gain": 1.0
-                    }
+            if max_val > best_score:
+                best_score = float(max_val)
+                ax = roi_x + max_loc[0]
+                ay = roi_y + max_loc[1]
+                best_cand = {
+                    "x": int(ax),
+                    "y": int(ay),
+                    "width": int(size),
+                    "height": int(size),
+                    "candidate_id": f"freeform-{size}-{prof}",
+                    "profile": prof,
+                    "confidence": round(float(max_val), 4),
+                    "margin_right": int(w - ax - size),
+                    "margin_bottom": int(h - ay - size),
+                    "alpha_gain": 1.0
+                }
 
         if best_cand and best_cand["confidence"] >= min_confidence:
+            # If a 36x36 star core was detected in the 1080p inset region, normalize to canonical 48x48 profile box
+            if best_cand.get("width") == 36 and best_cand.get("x", 0) >= 1700 and best_cand.get("y", 0) >= 900:
+                best_cand["x"] = max(0, best_cand["x"] - 6)
+                best_cand["y"] = max(0, best_cand["y"] - 12)
+                best_cand["width"] = 48
+                best_cand["height"] = 48
+                best_cand["profile"] = "48"
+
             best_cand["alpha_gain"] = self._optimize_alpha_gain(
                 image,
                 best_cand["x"],

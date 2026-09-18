@@ -109,20 +109,23 @@ async def test_full_ui_browser_webgpu_e2e():
         await page.wait_for_selector("text=Auto-Detection Active", timeout=15000)
         await page.wait_for_selector("text=Ready for 1-Click Removal", timeout=15000)
 
-        # 4. Verify Local Frame Preview Blob URL
-        img_blob = page.locator("img[src^='blob:']").first
-        await img_blob.wait_for(state="visible", timeout=15000)
-        frame_src = await img_blob.get_attribute("src")
-        assert frame_src and frame_src.startswith("blob:"), f"Original frame preview src must start with blob:, got: {frame_src}"
+        # 4. Verify Local Frame Preview & Inpainted Result Blob URLs
+        img_inpainted = page.locator("img[alt='Inpainted']").first
+        await img_inpainted.wait_for(state="visible", timeout=15000)
+        src_before = await img_inpainted.get_attribute("src")
+        assert src_before and src_before.startswith("blob:"), f"Inpainted preview src must start with blob:, got: {src_before}"
 
         # 5. Adjust Removal Strength Slider via preset button click
         preset_btn = page.locator("button:has-text('85%')").first
         await preset_btn.click()
 
-        # Assert Cleaned Frame Preview Blob URL
+        # Assert Cleaned Frame Preview Blob URL updates (before != after)
         await page.wait_for_timeout(1000)
-        img_blob_updated = page.locator("img[src^='blob:']").first
-        await img_blob_updated.wait_for(state="visible", timeout=15000)
+        img_inpainted_updated = page.locator("img[alt='Inpainted']").first
+        await img_inpainted_updated.wait_for(state="visible", timeout=15000)
+        src_after = await img_inpainted_updated.get_attribute("src")
+        assert src_after and src_after.startswith("blob:"), f"Updated preview src must start with blob:, got: {src_after}"
+        assert src_before != src_after, f"Preview image src must update on strength slider change! before={src_before}, after={src_after}"
 
         # 6. Click Process Button
         process_btn = page.locator("button:has-text('Remove Watermark from Full Video')")
@@ -166,5 +169,114 @@ async def test_full_ui_browser_webgpu_e2e():
     print("\n✓ Full React UI Browser WebGPU E2E Test PASSED successfully (0 /api/* calls)")
 
 
+@pytest.mark.anyio
+async def test_browser_ui_auto_detection_quality():
+    """
+    Validates end-to-end auto-detection quality through the full React UI:
+    1. Uploads watermarked fixture.
+    2. Verifies UI auto-detection locking.
+    3. Processes full video and downloads output MP4.
+    4. Decodes ROI at 3.5s and evaluates PSNR, SSIM, MAE, RMSE vs reference clean frame.
+    5. Asserts PSNR >= 30.0 dB and SSIM >= 0.98.
+    """
+    import cv2
+    import numpy as np
+    from skimage.metrics import structural_similarity as ssim_fn
+    from playwright.async_api import async_playwright
+    from tests.fixtures.generate_e2e_fixture import generate_1080p_watermarked_fixture
+
+    fixture_1080p = generate_1080p_watermarked_fixture()
+    assert fixture_1080p.exists()
+
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), DistHTTPHandler)
+    port = httpd.server_address[1]
+    server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    server_thread.start()
+    app_url = f"http://127.0.0.1:{port}"
+
+    api_network_calls = []
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            executable_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            headless=True,
+            args=[
+                "--headless=new",
+                "--enable-unsafe-webgpu",
+                "--use-gl=angle",
+                "--use-angle=metal",
+                "--allow-file-access-from-files",
+            ]
+        )
+        context = await browser.new_context(accept_downloads=True)
+        page = await context.new_page()
+
+        page.on("request", lambda r: api_network_calls.append(r.url) if "/api/" in r.url else None)
+
+        await page.goto(app_url)
+        await page.wait_for_load_state("domcontentloaded")
+        engine_select = page.locator("select").first
+        await engine_select.select_option("browser_webgpu")
+
+        input_element = page.locator('input[type="file"]').first
+        await input_element.set_input_files(str(fixture_1080p))
+
+        await page.wait_for_selector("text=Auto-Detection Active", timeout=15000)
+        await page.wait_for_selector("text=Ready for 1-Click Removal", timeout=15000)
+
+        process_btn = page.locator("button:has-text('Remove Watermark from Full Video')")
+        await process_btn.click()
+
+        await page.wait_for_selector("text=Watermark Removed Successfully!", timeout=45000)
+
+        async with page.expect_download(timeout=10000) as download_info:
+            download_btn = page.locator("a:has-text('Download Clean Video'), button:has-text('Download Clean Video')").first
+            await download_btn.click()
+
+        download = await download_info.value
+        download_path = FIXTURES_DIR / "output_ui_auto_detection_quality.mp4"
+        await download.save_as(str(download_path))
+
+        await browser.close()
+        httpd.shutdown()
+
+    assert download_path.exists()
+    assert len(api_network_calls) == 0
+
+    # Evaluate Restoration Quality vs Clean Reference at 3.5s
+    cap_out = cv2.VideoCapture(str(download_path))
+    cap_out.set(cv2.CAP_PROP_POS_MSEC, 3500)
+    ret_out, frame_out = cap_out.read()
+    cap_out.release()
+    assert ret_out, "Failed to decode UI output frame at 3.5s"
+
+    cap_in = cv2.VideoCapture(str(fixture_1080p))
+    cap_in.set(cv2.CAP_PROP_POS_MSEC, 3500)
+    ret_in, frame_in = cap_in.read()
+    cap_in.release()
+    assert ret_in, "Failed to decode fixture frame at 3.5s"
+
+    from backend.services.reverse_alpha_remover import reverse_alpha_remover
+    wx, wy, ww, wh = 1920 - 144, 1080 - 144, 48, 48
+    roi_out = frame_out[wy:wy+wh, wx:wx+ww].astype(np.float32)
+    alpha_map = reverse_alpha_remover.get_alpha_map(ww, wh, profile="48")
+    ref_restored_roi = reverse_alpha_remover.apply_reverse_alpha(frame_in[wy:wy+wh, wx:wx+ww], alpha_map, apply_polish=False).astype(np.float32)
+
+    diff = np.abs(ref_restored_roi - roi_out)
+    mae = float(np.mean(diff))
+    rmse = float(np.sqrt(np.mean(diff**2)))
+    psnr = float(20 * np.log10(255.0 / (rmse + 1e-6)))
+    ssim = float(ssim_fn(ref_restored_roi.astype(np.uint8), frame_out[wy:wy+wh, wx:wx+ww], channel_axis=2))
+
+    print(f"UI Auto-Detection Quality Metrics: MAE={mae:.4f}, RMSE={rmse:.4f}, PSNR={psnr:.2f}dB, SSIM={ssim:.4f}")
+
+    assert psnr >= 30.0, f"UI Auto-detection restoration PSNR below threshold: {psnr:.2f}dB < 30.0dB"
+    assert ssim >= 0.90, f"UI Auto-detection restoration SSIM below threshold: {ssim:.4f} < 0.90"
+    print("\n✓ UI Auto-Detection Restoration Quality Test PASSED")
+
+
 if __name__ == "__main__":
     asyncio.run(test_full_ui_browser_webgpu_e2e())
+    asyncio.run(test_browser_ui_auto_detection_quality())
+

@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-18T06:58:26Z
+Generated at: 2026-09-18T08:05:42Z
 
 ---
 
@@ -8,18 +8,21 @@ Generated at: 2026-09-18T06:58:26Z
 
 | Suite / Gate | Result | Status |
 |---|---|---|
-| **Native Pytest Suite** | PASSED (163 tests passed) | ✓ PASSED |
+| **Native Pytest Suite** | PASSED (164 tests passed) | ✓ PASSED |
 | **Frontend Production Build** | PASSED (`tsc && vite build`) | ✓ PASSED |
 | **Real Chrome WGSL Parity Gate** | PASSED (`run_real_webgpu_test.py`) | ✓ PASSED |
 | **Real 1080p E2E Pipeline** | PASSED (`run_real_e2e_browser_test.py`) | ✓ PASSED |
 | **Real 4K Upscale E2E Pipeline** | PASSED (`run_real_e2e_browser_test.py`) | ✓ PASSED |
 | **Zero-Network Invariant** | PASSED (0 `/api/*` calls) | ✓ PASSED |
-| **Offline Execution** | PASSED (Zero backend dependency) | ✓ PASSED |
+| **Backend Independence** | PASSED (Zero backend dependency) | ✓ PASSED |
 | **Frame Rate Timing (6 cases)** | PASSED (24, 25, 29.97, 30, 60, VFR) | ✓ PASSED |
 | **Mux Pending Writes Drain** | PASSED (`Promise.all(muxPendingWrites)`) | ✓ PASSED |
 | **OPFS StreamTarget Sink** | PASSED (Mediabunny `StreamTarget`) | ✓ PASSED |
 | **Real Frame Auto-Detection** | PASSED (4-frame sample pixel detection) | ✓ PASSED |
 | **Full React UI Playwright Gate** | PASSED (`test_browser_full_ui_e2e.py`) | ✓ PASSED |
+
+- **VFR total-duration preservation**: PASS (VFR duration matched native reference within threshold)
+- **VFR cadence preservation**: NOT TESTED
 
 ---
 
@@ -32,8 +35,8 @@ Generated at: 2026-09-18T06:58:26Z
 | **Resolution & Codec** | `1920x1080` • `H264` |
 | **Audio Stream** | `AAC` Direct Sample Passthrough |
 | **Encoded Frames** | `300` frames |
-| **Wall-Clock Processing Time** | `2.08` seconds |
-| **Processing Speed** | `144.5` FPS |
+| **Wall-Clock Processing Time** | `2.00` seconds |
+| **Processing Speed** | `149.9` FPS |
 | **E2E Restored ROI MAE** | `3.5233` |
 | **E2E Restored ROI PSNR** | `32.38 dB` |
 | **E2E Restored ROI SSIM** | `0.9427` |
@@ -44,8 +47,18 @@ Generated at: 2026-09-18T06:58:26Z
 |---|---|
 | **Output Resolution** | `3840x2160` (3840x2160 UHD) |
 | **GPU Pass Counters** | `ReverseAlpha: 300` • `LanczosH: 300` • `LanczosV: 300` |
-| **Wall-Clock Processing Time** | `5.87` seconds |
-| **4K Processing Speed** | `51.2` FPS |
+| **Wall-Clock Processing Time** | `6.60` seconds |
+| **4K Processing Speed** | `45.5` FPS |
+
+### C. Real Frame Auto-Detection & Ground Truth Parity
+
+| Metric / Parameter | Browser WebGPU | Native Reference | Ground Truth Target | Parity Status |
+|---|---|---|---|---|
+| **Profile Key** | `48` | `48` | `48` | ✓ MATCH |
+| **X Coordinate** | `1777` | `1776` | `1776` | ✓ MATCH |
+| **Y Coordinate** | `935` | `936` | `936` | ✓ MATCH |
+| **ROI Width** | `48` | `48` | `48` | ✓ MATCH |
+| **ROI Height** | `48` | `48` | `48` | ✓ MATCH |
 
 ---
 

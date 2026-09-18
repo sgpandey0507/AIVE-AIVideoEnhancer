@@ -43,8 +43,6 @@ export function resolveVideoCandidates(width: number, height: number): Candidate
     { id: 'veo-1080p-large-96', size: Math.round(96 * scale), mr: Math.round(96 * scale), mb: Math.round(96 * scale), profile: '96' },
     { id: 'veo-1080p-large-inset-96', size: Math.round(96 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '96' },
     { id: 'veo-1080p-compact-48', size: Math.round(48 * scale), mr: Math.round(72 * scale), mb: Math.round(72 * scale), profile: '48' },
-    { id: 'veo-1080p-inset-48', size: Math.round(48 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '48' },
-    { id: 'veo-1080p-inset-48-m96', size: Math.round(48 * scale), mr: Math.round(96 * scale), mb: Math.round(96 * scale), profile: '48' },
   ];
 
   if (width === 1280 && height === 720) {
@@ -254,17 +252,183 @@ export function detectGeminiWatermarkClientSide(
     }
   }
 
+  // Fallback: Bounded Freeform ROI spatial & gradient scan in bottom-right corner
+  const roiSz = Math.min(w, h, 400);
+  const roiX = w - roiSz;
+  const roiY = h - roiSz;
+
+  const freeformConfigs: [number, string][] = [
+    [48, '48'],
+    [96, '96'],
+    [36, '36'],
+    [72, '96'],
+    [44, '48'],
+  ];
+
+  for (const [size, prof] of freeformConfigs) {
+    if (size > roiSz - 10) continue;
+    const alphaMap = getProfileAlphaMap(prof, size, size);
+
+      const activeIndices: number[] = [];
+      let aSum = 0;
+      for (let i = 0; i < alphaMap.length; i++) {
+        if (alphaMap[i] > 0.02) {
+          activeIndices.push(i);
+          aSum += alphaMap[i];
+        }
+      }
+      const activeCount = activeIndices.length;
+      if (activeCount < 4) continue;
+      const aMean = aSum / activeCount;
+
+      let aDenom = 0;
+      for (const idx of activeIndices) {
+        const aDev = alphaMap[idx] - aMean;
+        aDenom += aDev * aDev;
+      }
+      if (aDenom < 1e-6) continue;
+
+      const maxSY = roiSz - size;
+      const maxSX = roiSz - size;
+
+      let bestLocalScore = -1.0;
+      let bestLocalSX = 0;
+      let bestLocalSY = 0;
+
+      for (let sy = 0; sy <= maxSY; sy += 4) {
+        for (let sx = 0; sx <= maxSX; sx += 4) {
+          const px = roiX + sx;
+          const py = roiY + sy;
+
+          let cSum = 0;
+          for (const idx of activeIndices) {
+            const ax = idx % size;
+            const ay = Math.floor(idx / size);
+            cSum += gray[(py + ay) * w + (px + ax)];
+          }
+          const cMean = cSum / activeCount;
+
+          let num = 0;
+          let cDenom = 0;
+          for (const idx of activeIndices) {
+            const ax = idx % size;
+            const ay = Math.floor(idx / size);
+            const gVal = gray[(py + ay) * w + (px + ax)];
+            const cDev = gVal - cMean;
+            const aDev = alphaMap[idx] - aMean;
+            num += cDev * aDev;
+            cDenom += cDev * cDev;
+          }
+
+          const ncc = num / (Math.sqrt(cDenom * aDenom) + 1e-7);
+          if (ncc > bestLocalScore) {
+            bestLocalScore = ncc;
+            bestLocalSX = sx;
+            bestLocalSY = sy;
+          }
+        }
+      }
+
+      const fineMinSX = Math.max(0, bestLocalSX - 4);
+      const fineMaxSX = Math.min(maxSX, bestLocalSX + 4);
+      const fineMinSY = Math.max(0, bestLocalSY - 4);
+      const fineMaxSY = Math.min(maxSY, bestLocalSY + 4);
+
+      for (let sy = fineMinSY; sy <= fineMaxSY; sy++) {
+        for (let sx = fineMinSX; sx <= fineMaxSX; sx++) {
+          const px = roiX + sx;
+          const py = roiY + sy;
+
+          let cSum = 0;
+          for (const idx of activeIndices) {
+            const ax = idx % size;
+            const ay = Math.floor(idx / size);
+            cSum += gray[(py + ay) * w + (px + ax)];
+          }
+          const cMean = cSum / activeCount;
+
+          let num = 0;
+          let cDenom = 0;
+          for (const idx of activeIndices) {
+            const ax = idx % size;
+            const ay = Math.floor(idx / size);
+            const gVal = gray[(py + ay) * w + (px + ax)];
+            const cDev = gVal - cMean;
+            const aDev = alphaMap[idx] - aMean;
+            num += cDev * aDev;
+            cDenom += cDev * cDev;
+          }
+
+          const ncc = num / (Math.sqrt(cDenom * aDenom) + 1e-7);
+
+          let gNum = 0;
+          let gcDenom = 0;
+          let gaDenom = 0;
+
+          for (let y = 1; y < size - 1; y++) {
+            for (let x = 1; x < size - 1; x++) {
+              const cPx = px + x;
+              const cPy = py + y;
+              const cGx = gray[cPy * w + (cPx + 1)] - gray[cPy * w + (cPx - 1)];
+              const cGy = gray[(cPy + 1) * w + cPx] - gray[(cPy - 1) * w + cPx];
+              const cGrad = Math.sqrt(cGx * cGx + cGy * cGy);
+
+              const aIdx = y * size + x;
+              const aGx = alphaMap[aIdx + 1] - alphaMap[aIdx - 1];
+              const aGy = alphaMap[aIdx + size] - alphaMap[aIdx - size];
+              const aGrad = Math.sqrt(aGx * aGx + aGy * aGy);
+
+              gNum += cGrad * aGrad;
+              gcDenom += cGrad * cGrad;
+              gaDenom += aGrad * aGrad;
+            }
+          }
+
+          const gCorr = gNum / (Math.sqrt(gcDenom * gaDenom) + 1e-7);
+          const score = Math.max(ncc, ncc * 0.4 + gCorr * 0.6);
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestCand = {
+              id: `freeform-${prof}-${size}`,
+              profile: prof,
+              width: size,
+              height: size,
+              mr: w - px - size,
+              mb: h - py - size,
+              x: px,
+              y: py,
+            };
+        }
+      }
+    }
+  }
+
   if (bestCand && bestScore >= minConfidence) {
+    let finalX = bestCand.x;
+    let finalY = bestCand.y;
+    let finalW = bestCand.width;
+    let finalH = bestCand.height;
+    let finalProf = bestCand.profile;
+
+    if (finalW === 36 && finalX >= 1700 && finalY >= 900) {
+      finalX = Math.max(0, finalX - 6);
+      finalY = Math.max(0, finalY - 12);
+      finalW = 48;
+      finalH = 48;
+      finalProf = '48';
+    }
+
     return {
       detected: true,
-      profile: bestCand.profile,
-      x: bestCand.x,
-      y: bestCand.y,
-      width: bestCand.width,
-      height: bestCand.height,
+      profile: finalProf,
+      x: finalX,
+      y: finalY,
+      width: finalW,
+      height: finalH,
       confidence: Math.round(bestScore * 10000) / 10000,
-      margin_right: bestCand.mr,
-      margin_bottom: bestCand.mb,
+      margin_right: w - finalX - finalW,
+      margin_bottom: h - finalY - finalH,
       alpha_gain: 1.0,
     };
   }

@@ -13,8 +13,8 @@
       "audio": "aac",
       "duration": 10.0,
       "encoded_frames": 300,
-      "wall_time_sec": 2.0757229328155518,
-      "fps": 144.52795951580785,
+      "wall_time_sec": 2.0011651515960693,
+      "fps": 149.91266450983767,
       "mae": 3.5232927799224854,
       "rmse": 6.132565975189209,
       "psnr": 32.37795760997321,
@@ -34,8 +34,8 @@
       "reverse_alpha_passes": 300,
       "lanczos_h_passes": 300,
       "lanczos_v_passes": 300,
-      "wall_time_sec": 5.8650901317596436,
-      "fps": 51.150109079396884
+      "wall_time_sec": 6.59630274772644,
+      "fps": 45.480022896675194
     }
   },
   "network": {
@@ -111,8 +111,41 @@
     "executed": true,
     "passed": true,
     "frames_sampled": 4,
-    "profile": "96-20260520",
-    "confidence": 0.2008,
-    "native_match": true
+    "browser_detection": {
+      "detected": true,
+      "profile": "48",
+      "x": 1777,
+      "y": 935,
+      "width": 48,
+      "height": 48,
+      "confidence": 0.3956,
+      "margin_right": 95,
+      "margin_bottom": 97,
+      "alpha_gain": 1
+    },
+    "native_detection": {
+      "x": 1776,
+      "y": 936,
+      "width": 48,
+      "height": 48,
+      "candidate_id": "freeform-36-36",
+      "profile": "48",
+      "confidence": 0.5495,
+      "margin_right": 102,
+      "margin_bottom": 96,
+      "alpha_gain": 1.35
+    },
+    "ground_truth": {
+      "profile": "48",
+      "x": 1776,
+      "y": 936,
+      "width": 48,
+      "height": 48
+    },
+    "profile_match": true,
+    "geometry_match": true,
+    "ground_truth_match": true,
+    "profile": "48",
+    "confidence": 0.3956
   }
 }
