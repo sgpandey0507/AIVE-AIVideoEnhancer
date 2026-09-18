@@ -26,22 +26,27 @@ export interface BrowserOutputSink {
 
 /**
  * Cleanup stale OPFS spool files created by MIDYIM.
- * Deletes files matching `midyim_spool_*.mp4`.
+ * Safely deletes only files matching `midyim_spool_<timestamp>.mp4` older than maxAgeMs (default 24h).
  */
-export async function cleanupStaleOpfsFiles(): Promise<number> {
+export async function cleanupStaleOpfsFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
   if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.getDirectory) {
     return 0;
   }
   let cleanedCount = 0;
+  const now = Date.now();
   try {
     const root = await navigator.storage.getDirectory();
     for await (const [name] of (root as any).entries()) {
       if (name.startsWith('midyim_spool_')) {
         try {
-          await root.removeEntry(name);
-          cleanedCount++;
+          const tsStr = name.replace('midyim_spool_', '').replace('.mp4', '');
+          const fileTs = parseInt(tsStr, 10);
+          if (!isNaN(fileTs) && (now - fileTs > maxAgeMs)) {
+            await root.removeEntry(name);
+            cleanedCount++;
+          }
         } catch {
-          // Skip if file is locked or in use
+          // Skip if locked or in use by active job
         }
       }
     }

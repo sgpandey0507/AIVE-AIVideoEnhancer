@@ -96,6 +96,10 @@ async def test_full_ui_browser_webgpu_e2e():
         await page.wait_for_load_state("domcontentloaded")
         await page.wait_for_selector("text=Upload video to remove watermark")
 
+        # Explicitly select Browser WebGPU engine from header dropdown
+        engine_select = page.locator("select").first
+        await engine_select.select_option("browser_webgpu")
+
         # 2. Upload video file via React file input
         input_element = page.locator('input[type="file"]').first
         await input_element.set_input_files(str(fixture_1080p))
@@ -106,12 +110,19 @@ async def test_full_ui_browser_webgpu_e2e():
         await page.wait_for_selector("text=Ready for 1-Click Removal", timeout=15000)
 
         # 4. Verify Local Frame Preview Blob URL
-        comparison_slider = page.locator("div.select-none").first
-        await comparison_slider.wait_for(state="visible", timeout=5000)
+        img_blob = page.locator("img[src^='blob:']").first
+        await img_blob.wait_for(state="visible", timeout=15000)
+        frame_src = await img_blob.get_attribute("src")
+        assert frame_src and frame_src.startswith("blob:"), f"Original frame preview src must start with blob:, got: {frame_src}"
 
         # 5. Adjust Removal Strength Slider via preset button click
         preset_btn = page.locator("button:has-text('85%')").first
         await preset_btn.click()
+
+        # Assert Cleaned Frame Preview Blob URL
+        await page.wait_for_timeout(1000)
+        img_blob_updated = page.locator("img[src^='blob:']").first
+        await img_blob_updated.wait_for(state="visible", timeout=15000)
 
         # 6. Click Process Button
         process_btn = page.locator("button:has-text('Remove Watermark from Full Video')")

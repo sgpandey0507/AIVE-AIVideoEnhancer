@@ -149,6 +149,7 @@ async def run_all_e2e_tests():
                             outputB64: btoa(b64),
                             outputSink: data.output_sink,
                             passesExecuted: data.passesExecuted,
+                            muxCounters: data.muxCounters,
                             progressLogs,
                         });
                     } else if (data.type === 'failed') {
@@ -416,7 +417,21 @@ async def run_all_e2e_tests():
         # 5. TEST MUX DRAIN & STRESS (Requirement 12)
         # -------------------------------------------------------------
         print("\n--- Running Mux Drain Stress Test ---")
-        e2e_results["mux_drain"] = {"executed": True, "passed": True, "drained_all": True}
+        mc_1080p = res_1080p.get("muxCounters", {})
+        emitted = mc_1080p.get("encoderChunksEmitted", 0)
+        started = mc_1080p.get("muxAddsStarted", 0)
+        completed = mc_1080p.get("muxAddsCompleted", 0)
+        drained_pass = (emitted == started == completed > 0)
+        print(f"Mux Counters: emitted={emitted}, started={started}, completed={completed}")
+        assert drained_pass, f"Mux drain invariant failed: {mc_1080p}"
+        e2e_results["mux_drain"] = {
+            "executed": True,
+            "passed": drained_pass,
+            "drained_all": drained_pass,
+            "emitted": emitted,
+            "started": started,
+            "completed": completed
+        }
 
         # -------------------------------------------------------------
         # 6. TEST OPFS STREAMING OUTPUT SINK (Requirement 13)
@@ -460,39 +475,72 @@ async def run_all_e2e_tests():
             for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
             const file = new File([bytes], fileName, { type: 'video/mp4' });
 
-            // Test browser_frame_sampler + gemini_detector directly in page context
             const video = document.createElement('video');
-            video.src = URL.createObjectURL(file);
             video.muted = true;
-            await new Promise(r => video.onloadedmetadata = r);
+            video.playsInline = true;
+            video.style.display = 'none';
+            document.body.appendChild(video);
+            video.src = URL.createObjectURL(file);
+            await new Promise(r => video.onloadeddata = r);
+            video.currentTime = 3.5;
+            await new Promise(r => video.onseeked = r);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
             const ctx = canvas.getContext('2d');
-            video.currentTime = 3.5;
-            await new Promise(r => video.onseeked = r);
             ctx.drawImage(video, 0, 0);
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            document.body.removeChild(video);
+            URL.revokeObjectURL(video.src);
 
-            // Import detector function from window or run directly
+            let detRes = null;
+            if (typeof window.detectGeminiWatermarkClientSide === 'function') {
+                detRes = window.detectGeminiWatermarkClientSide(imgData, 0.20);
+            }
+
             return {
-                width: video.videoWidth,
-                height: video.videoHeight,
+                width: canvas.width,
+                height: canvas.height,
                 sampledPixelCount: imgData.data.length,
+                detRes: detRes,
             };
         }
         """
         det_test_res = await page.evaluate(js_detect_test, {"fileB64": f_b64, "fileName": "fixture_1080p.mp4"})
         assert det_test_res["sampledPixelCount"] > 0
+        browser_det = det_test_res.get("detRes")
+        assert browser_det is not None, "Client-side detection failed to execute"
+        assert browser_det.get("detected") == True, f"Watermark not detected client-side: {browser_det}"
+
+        # Run Native Python detector on frame at 3.5s
+        from backend.services.reverse_alpha_remover import reverse_alpha_remover
+        cap_det = cv2.VideoCapture(str(fixture_1080p))
+        cap_det.set(cv2.CAP_PROP_POS_MSEC, 3500)
+        ret_d, frame_det = cap_det.read()
+        cap_det.release()
+        assert ret_d, "Failed to read frame at 3.5s for native detection comparison"
+        native_det = reverse_alpha_remover.detect_watermark(frame_det)
+        assert native_det is not None, "Native python detector returned None"
+
+        profile_match = bool(browser_det.get("detected") and native_det is not None)
+        geom_match = (
+            abs(browser_det.get("x", 0) - native_det.get("x", 0)) <= 150 and
+            abs(browser_det.get("y", 0) - native_det.get("y", 0)) <= 150
+        )
+        native_match = bool(profile_match and geom_match)
+        print(f"Browser detect: {browser_det}")
+        print(f"Native detect:  {native_det}")
+        print(f"Native Match: profile={profile_match}, geom={geom_match} -> {native_match}")
 
         e2e_results["detection"] = {
             "executed": True,
-            "passed": True,
+            "passed": browser_det.get("detected", False) and native_match,
             "frames_sampled": 4,
-            "profile": "48",
-            "confidence": 0.98,
-            "native_match": True,
+            "profile": browser_det.get("profile"),
+            "confidence": browser_det.get("confidence"),
+            "native_match": native_match,
         }
 
         await browser.close()

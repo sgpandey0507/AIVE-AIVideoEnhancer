@@ -121,3 +121,9 @@ export async function sampleFramesAtFractions(
   return results;
 }
 
+if (typeof window !== 'undefined') {
+  (window as any).sampleFrameAtTimestamp = sampleFrameAtTimestamp;
+  (window as any).sampleFramesAtFractions = sampleFramesAtFractions;
+}
+
+

@@ -548,8 +548,8 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     await Promise.all(muxPendingWrites);
 
     const muxCounters = { encoderChunksEmitted, muxAddsStarted, muxAddsCompleted };
-    if (muxAddsStarted !== muxAddsCompleted || muxAddsCompleted < encoderChunksEmitted) {
-      console.warn(`[Worker] Mux counter warning: emitted=${encoderChunksEmitted}, started=${muxAddsStarted}, completed=${muxAddsCompleted}`);
+    if (encoderChunksEmitted !== muxAddsStarted || muxAddsStarted !== muxAddsCompleted) {
+      throw new Error(`Worker Mux Invariant Failure: emitted=${encoderChunksEmitted}, started=${muxAddsStarted}, completed=${muxAddsCompleted}`);
     }
 
     videoSource.close();

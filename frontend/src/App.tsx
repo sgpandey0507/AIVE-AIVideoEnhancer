@@ -26,8 +26,12 @@ import { BrowserWebGPUEngine } from './engine/browser_engine';
 import { BrowserEnginePreview } from './components/BrowserEnginePreview';
 import { detectGeminiWatermarkClientSide } from './engine/gemini_detector';
 import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
-// Gate 3: Real frame sampling for browser auto-detection
-import { sampleFramesAtFractions, sampleFrameUrlAtTimestamp } from './engine/browser_frame_sampler';
+import { sampleFramesAtFractions, sampleFrameUrlAtTimestamp, sampleFrameAtTimestamp } from './engine/browser_frame_sampler';
+
+if (typeof window !== 'undefined') {
+  (window as any).detectGeminiWatermarkClientSide = detectGeminiWatermarkClientSide;
+  (window as any).sampleFrameAtTimestamp = sampleFrameAtTimestamp;
+}
 // Gate 5: Local browser preview via production WebGPU shader
 import { browserLocalPreview } from './engine/browser_preview';
 // Gate 6: Real metadata probe via Mediabunny
@@ -57,9 +61,6 @@ export default function App() {
   useEffect(() => {
     probeWebGPUCapabilities().then((res) => {
       setWebgpuCapabilities(res);
-      if (res.has_webgpu && res.has_webcodecs_decoder) {
-        setSettings((s) => ({ ...s, processing_engine: 'browser_webgpu' }));
-      }
     });
   }, []);
 
@@ -119,7 +120,7 @@ export default function App() {
     sharpen_mode: 'auto',
     pixel_format_mode: 'auto',
     grain_preservation: true,
-    processing_engine: 'browser_webgpu',
+    processing_engine: 'server',
     dynamic_range_mode: 'preserve',
     hdr_style: 'bright',
     hdr_peak: 600,
@@ -237,16 +238,29 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isPlaying, videoMetadata]);
 
-  // Handle Video Selection (0 Network Requests when Browser WebGPU is selected)
+  // Handle Video Selection
   const handleFileUpload = async (file: File) => {
     setErrorMessage(null);
     setActiveJob(null);
     setCleanedFrameUrl(null);
     setPreviewResultUrl(null);
+    setGeminiDetectInfo(null);
+    setBrowserOriginalFrameUrl((old) => {
+      if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+      return null;
+    });
+    setMaskGeometry({
+      type: 'rect',
+      dilation_px: 4,
+      feather_px: 2,
+      ghost_suppression: false,
+      semi_transparent: false,
+    });
     setSelectedFile(file);
     setSettings(s => ({ ...s, allow_hdr_sdr_processing: false }));
 
-    const isBrowserMode = settings.processing_engine === 'browser_webgpu';
+    const engineChoice = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
+    const isBrowserMode = engineChoice.engine === 'browser_webgpu';
 
     if (isBrowserMode) {
       // 100% LOCAL BROWSER SOURCE INSPECTION - 0 NETWORK REQUESTS
@@ -809,16 +823,14 @@ export default function App() {
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               100% Local Non-AI • Single-Pass Encode
             </span>
-            {webgpuCapabilities?.has_webgpu ? (
-              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-semibold flex items-center gap-1" title={webgpuCapabilities.device_name || 'WebGPU Ready'}>
-                <Zap size={12} className="text-violet-400" />
-                WebGPU Hardware Accelerated
-              </span>
-            ) : (
-              <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-medium">
-                Server Native Active
-              </span>
-            )}
+            <select
+              value={settings.processing_engine || 'server'}
+              onChange={(e) => setSettings(s => ({ ...s, processing_engine: e.target.value as any }))}
+              className="bg-[#0d121d] text-xs font-semibold text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500 shadow-sm"
+            >
+              <option value="server">Native Reference</option>
+              <option value="browser_webgpu">Browser WebGPU — Experimental</option>
+            </select>
           </div>
         </div>
 
@@ -1847,36 +1859,45 @@ export default function App() {
                 </div>
 
                 {/* BIG 1-CLICK ACTION BUTTON */}
-                <div className="pt-2 flex flex-col items-center gap-2.5">
-                  <button
-                    onClick={handleStartFullProcess}
-                    disabled={isJobProcessing || !maskGeometry.rect}
-                    className="w-full py-3.5 px-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2.5 shadow-xl shadow-blue-600/30 hover:shadow-blue-600/50 transition-all cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
-                  >
-                    {isStartingJob ? (
-                      <Loader2 size={18} className="animate-spin" />
-                    ) : (
-                      <Sparkles size={18} />
-                    )}
-                    <span>
-                      {isStartingJob ? 'Starting Process...' : 'Remove Watermark from Full Video'}
-                    </span>
-                    {!isStartingJob && <ArrowRight size={18} />}
-                  </button>
+                {(() => {
+                  const engineChoice = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
+                  const isBrowserMode = engineChoice.engine === 'browser_webgpu';
+                  const isDetectionFailed = isBrowserMode && removalMode === 'auto_gemini' && (!geminiDetectInfo || geminiDetectInfo.detected !== true || (geminiDetectInfo.confidence || 0) < 0.20);
+                  const isProcessDisabled = isJobProcessing || !maskGeometry.rect || isDetectionFailed;
 
-                  <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                    <ShieldCheck size={13} className="text-emerald-400" />
-                    <span>
-                      Single-Pass VideoToolbox Pipeline • Direct {settings.export_resolution !== 'original' ? settings.export_resolution.toUpperCase() : 'Source'} Scaler • {(() => {
-                        const pol = videoMetadata.audio_policy || videoMetadata.media_analysis?.audio_policy;
-                        if (!pol || pol.action === 'NO_AUDIO') return 'No Audio Stream';
-                        if (pol.action === 'COPIED') return `Direct Audio Copy (${(pol.source_codec || 'AAC').toUpperCase()})`;
-                        return `High-Quality AAC Audio (${pol.bitrate_kbps || 192}k)`;
-                      })()}
-                    </span>
-                  </p>
+                  return (
+                    <div className="pt-2 flex flex-col items-center gap-2.5 w-full">
+                      <button
+                        onClick={handleStartFullProcess}
+                        disabled={isProcessDisabled}
+                        className="w-full py-3.5 px-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2.5 shadow-xl shadow-blue-600/30 hover:shadow-blue-600/50 transition-all cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
+                      >
+                        {isStartingJob ? (
+                          <Loader2 size={18} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={18} />
+                        )}
+                        <span>
+                          {isStartingJob ? 'Starting Process...' : 'Remove Watermark from Full Video'}
+                        </span>
+                        {!isStartingJob && <ArrowRight size={18} />}
+                      </button>
+
+                      <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                        <ShieldCheck size={13} className="text-emerald-400" />
+                        <span>
+                          Single-Pass VideoToolbox Pipeline • Direct {settings.export_resolution !== 'original' ? settings.export_resolution.toUpperCase() : 'Source'} Scaler • {(() => {
+                            const pol = videoMetadata.audio_policy || videoMetadata.media_analysis?.audio_policy;
+                            if (!pol || pol.action === 'NO_AUDIO') return 'No Audio Stream';
+                            if (pol.action === 'COPIED') return `Direct Audio Copy (${(pol.source_codec || 'AAC').toUpperCase()})`;
+                            return `High-Quality AAC Audio (${pol.bitrate_kbps || 192}k)`;
+                          })()}
+                        </span>
+                      </p>
+                    </div>
+                  );
+                })()}
                 </div>
-              </div>
             )}
           </div>
         )}

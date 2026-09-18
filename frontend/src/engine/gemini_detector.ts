@@ -5,6 +5,7 @@
  */
 
 import { CANONICAL_WATERMARK_PROFILES, WatermarkProfileData } from './canonical_watermark_profiles';
+import { sampleFrameAtTimestamp } from './browser_frame_sampler';
 
 export interface GeminiDetectionResult {
   detected: boolean;
@@ -42,6 +43,8 @@ export function resolveVideoCandidates(width: number, height: number): Candidate
     { id: 'veo-1080p-large-96', size: Math.round(96 * scale), mr: Math.round(96 * scale), mb: Math.round(96 * scale), profile: '96' },
     { id: 'veo-1080p-large-inset-96', size: Math.round(96 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '96' },
     { id: 'veo-1080p-compact-48', size: Math.round(48 * scale), mr: Math.round(72 * scale), mb: Math.round(72 * scale), profile: '48' },
+    { id: 'veo-1080p-inset-48', size: Math.round(48 * scale), mr: Math.round(144 * scale), mb: Math.round(144 * scale), profile: '48' },
+    { id: 'veo-1080p-inset-48-m96', size: Math.round(48 * scale), mr: Math.round(96 * scale), mb: Math.round(96 * scale), profile: '48' },
   ];
 
   if (width === 1280 && height === 720) {
@@ -266,7 +269,6 @@ export function detectGeminiWatermarkClientSide(
     };
   }
 
-  // Not detected threshold met
   return {
     detected: false,
     profile: '48',
@@ -278,3 +280,10 @@ export function detectGeminiWatermarkClientSide(
     alpha_gain: 1.0,
   };
 }
+
+if (typeof window !== 'undefined') {
+  (window as any).detectGeminiWatermarkClientSide = detectGeminiWatermarkClientSide;
+  (window as any).resolveVideoCandidates = resolveVideoCandidates;
+  (window as any).sampleFrameAtTimestamp = sampleFrameAtTimestamp;
+}
+

@@ -106,6 +106,8 @@ class ReverseAlphaRemover:
             {'id': 'veo-1080p-large-96', 'size': int(round(96 * scale)), 'mr': int(round(96 * scale)), 'mb': int(round(96 * scale)), 'profile': '96'},
             {'id': 'veo-1080p-large-inset-96', 'size': int(round(96 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '96'},
             {'id': 'veo-1080p-compact-48', 'size': int(round(48 * scale)), 'mr': int(round(72 * scale)), 'mb': int(round(72 * scale)), 'profile': '48'},
+            {'id': 'veo-1080p-inset-48', 'size': int(round(48 * scale)), 'mr': int(round(144 * scale)), 'mb': int(round(144 * scale)), 'profile': '48'},
+            {'id': 'veo-1080p-inset-48-m96', 'size': int(round(48 * scale)), 'mr': int(round(96 * scale)), 'mb': int(round(96 * scale)), 'profile': '48'},
         ]
 
         if width == 1280 and height == 720:
