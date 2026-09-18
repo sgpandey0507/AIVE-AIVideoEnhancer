@@ -18,7 +18,7 @@ import {
 } from 'mediabunny';
 import { CANONICAL_WATERMARK_PROFILES, WatermarkProfileData } from './canonical_watermark_profiles';
 import { WGSL_SHADERS } from './wgsl_shaders';
-import { createOutputSink, OutputSinkType } from './browser_output_sink';
+import { createOutputSink, OutputSinkType, BLOB_SIZE_THRESHOLD_BYTES } from './browser_output_sink';
 
 export interface WorkerProcessRequest {
   file: File;
@@ -32,6 +32,7 @@ export interface WorkerProcessRequest {
     export_scaler?: string;
     reverse_alpha_gain?: number;
     reverse_alpha_profile?: string;
+    force_sink_threshold?: number;
   };
 }
 
@@ -247,7 +248,8 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
 
     // 4. Mediabunny MP4 Output & Muxer Setup — Gate 8: tiered output sink
     const estimatedBytes = Math.round(srcDurationSec * 6000000 / 8);
-    const outputSink = await createOutputSink(estimatedBytes);
+    const threshold = settings.force_sink_threshold !== undefined ? settings.force_sink_threshold : BLOB_SIZE_THRESHOLD_BYTES;
+    const outputSink = await createOutputSink(estimatedBytes, threshold);
     const outputFormat = new Mp4OutputFormat();
     const output = new Output({ target: outputSink.mediabunnyTarget, format: outputFormat });
 
@@ -270,8 +272,15 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     // 5. AAC Audio Sample Direct Passthrough
     if (audioSource && audioTracks[0]) {
       const audioSink = new EncodedPacketSink(audioTracks[0]);
+      const audioDecoderConfig = await audioTracks[0].getDecoderConfig();
+      let firstAudioPkt = true;
       for await (const pkt of audioSink.packets()) {
-        await audioSource.add(pkt);
+        if (firstAudioPkt && audioDecoderConfig) {
+          await audioSource.add(pkt, { decoderConfig: audioDecoderConfig as AudioDecoderConfig });
+          firstAudioPkt = false;
+        } else {
+          await audioSource.add(pkt);
+        }
       }
       audioSource.close();
     }
@@ -301,22 +310,36 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       },
     });
 
-    const isEncoderSupported = await VideoEncoder.isConfigSupported({
-      codec: 'avc1.4d401f',
-      width: targetWidth,
-      height: targetHeight,
-      bitrate: 6000000,
-    });
+    // Dynamic H.264 Level Selection based on resolution (Level 4.0 for 1080p, 5.1 for 4K)
+    const codecCandidates = getH264CodecCandidates(targetWidth, targetHeight);
+    let selectedCodec = codecCandidates[0];
+    let isSupported = false;
 
-    if (!isEncoderSupported.supported) {
+    const targetBitrate = (settings.export_resolution === '4k' || targetWidth >= 3840) ? 15000000 : 6000000;
+
+    for (const cand of codecCandidates) {
+      const res = await VideoEncoder.isConfigSupported({
+        codec: cand,
+        width: targetWidth,
+        height: targetHeight,
+        bitrate: targetBitrate,
+      });
+      if (res.supported) {
+        selectedCodec = cand;
+        isSupported = true;
+        break;
+      }
+    }
+
+    if (!isSupported) {
       throw new Error(`WebCodecs H.264 Encoder config (${targetWidth}x${targetHeight}) unsupported on this browser.`);
     }
 
     videoEncoder.configure({
-      codec: 'avc1.4d401f',
+      codec: selectedCodec,
       width: targetWidth,
       height: targetHeight,
-      bitrate: 6000000,
+      bitrate: targetBitrate,
       framerate: Math.round(estimatedFps),
     });
 
@@ -478,11 +501,16 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       },
     });
 
-    videoDecoder.configure({
-      codec: codecStr,
-      codedWidth: srcWidth,
-      codedHeight: srcHeight,
-    });
+    const inputDecoderConfig = await videoTrack.getDecoderConfig();
+    if (inputDecoderConfig) {
+      videoDecoder.configure(inputDecoderConfig as VideoDecoderConfig);
+    } else {
+      videoDecoder.configure({
+        codec: codecStr,
+        codedWidth: srcWidth,
+        codedHeight: srcHeight,
+      });
+    }
 
     const videoSink = new EncodedPacketSink(videoTrack);
     for await (const pkt of videoSink.packets()) {
@@ -549,4 +577,15 @@ function postProgress(current: number, total: number, percentage: number, fps: n
     output_sink,
   };
   self.postMessage(msg);
+}
+
+function getH264CodecCandidates(width: number, height: number): string[] {
+  const pixels = width * height;
+  if (pixels > 1920 * 1080) {
+    return ['avc1.4d4033', 'avc1.640033', 'avc1.42e033']; // Level 5.1 for 4K
+  } else if (pixels > 1280 * 720) {
+    return ['avc1.4d4028', 'avc1.640028', 'avc1.42e028', 'avc1.4d401f']; // Level 4.0 for 1080p
+  } else {
+    return ['avc1.4d401f', 'avc1.42e01f', 'avc1.4d4028']; // Level 3.1 for 720p
+  }
 }

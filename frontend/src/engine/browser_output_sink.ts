@@ -1,16 +1,13 @@
 /**
  * MIDYIM - Browser Output Sink
- * Gate 8: Streaming Output & Memory Policy for Browser WebGPU Engine.
- * 
  * Bounded-memory streaming output policy:
- * 1. File System Access API (preferred, for files > 50 MB on main thread with user gesture)
- * 2. OPFS spool (fallback in Worker context for files > 50 MB)
- * 3. BufferTarget (small files <= 50 MB)
+ * 1. OPFS / FileSystem Access streaming output via mediabunny StreamTarget
+ * 2. BufferTarget for small in-memory files (<= threshold)
  */
 
-import { BufferTarget } from 'mediabunny';
+import { Target, BufferTarget, StreamTarget } from 'mediabunny';
 
-export const BLOB_SIZE_THRESHOLD_BYTES = 50 * 1024 * 1024; // 50 MB
+export const BLOB_SIZE_THRESHOLD_BYTES = 50 * 1024 * 1024; // 50 MB default
 
 export type OutputSinkType = 'filesystem' | 'opfs' | 'blob';
 
@@ -23,15 +20,20 @@ export interface OutputSinkReport {
 
 export interface BrowserOutputSink {
   report: OutputSinkReport;
-  mediabunnyTarget: any;
+  mediabunnyTarget: Target;
   getOutputBlob(): Promise<Blob | null>;
 }
 
 /**
  * Select the appropriate output sink based on estimated file size and environment capability.
+ * @param estimatedBytes Estimated output file size in bytes
+ * @param thresholdBytes Optional threshold to force OPFS/streaming target for tests
  */
-export async function createOutputSink(estimatedBytes: number): Promise<BrowserOutputSink> {
-  const isLargeFile = estimatedBytes > BLOB_SIZE_THRESHOLD_BYTES;
+export async function createOutputSink(
+  estimatedBytes: number,
+  thresholdBytes = BLOB_SIZE_THRESHOLD_BYTES
+): Promise<BrowserOutputSink> {
+  const isLargeFile = estimatedBytes > thresholdBytes;
 
   if (isLargeFile && typeof navigator !== 'undefined' && navigator.storage && navigator.storage.getDirectory) {
     try {
@@ -39,9 +41,10 @@ export async function createOutputSink(estimatedBytes: number): Promise<BrowserO
       const fileName = `midyim_spool_${Date.now()}.mp4`;
       const fileHandle = await root.getFileHandle(fileName, { create: true });
 
-      // Check if createWritable is available on OPFS handles
       if (typeof (fileHandle as any).createWritable === 'function') {
-        const writable = await (fileHandle as any).createWritable();
+        const writable: WritableStream = await (fileHandle as any).createWritable();
+        const streamTarget = new StreamTarget(writable, { chunked: true });
+
         return {
           report: {
             sinkType: 'opfs',
@@ -49,15 +52,10 @@ export async function createOutputSink(estimatedBytes: number): Promise<BrowserO
             isBounded: true,
             description: `OPFS Streaming Spool (${fileName})`,
           },
-          mediabunnyTarget: writable,
+          mediabunnyTarget: streamTarget,
           async getOutputBlob(): Promise<Blob | null> {
-            try {
-              await writable.close();
-            } catch {
-              // Might already be closed by mediabunny
-            }
             const file = await fileHandle.getFile();
-            return new Blob([await file.arrayBuffer()], { type: 'video/mp4' });
+            return file; // File inherits from Blob directly — zero ArrayBuffer memory copying!
           },
         };
       }

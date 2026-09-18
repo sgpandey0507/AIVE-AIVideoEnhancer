@@ -1,0 +1,115 @@
+{
+  "native_tests": true,
+  "frontend_build": true,
+  "real_wgsl": true,
+  "worker_url": "/assets/browser_worker-CuXSXn7T.js",
+  "e2e_1080": {
+    "executed": true,
+    "passed": true,
+    "metrics": {
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "audio": "aac",
+      "duration": 10.0,
+      "encoded_frames": 300,
+      "wall_time_sec": 2.2027342319488525,
+      "fps": 136.19436954705935,
+      "mae": 3.5232927799224854,
+      "rmse": 6.132565975189209,
+      "psnr": 32.37795760997321,
+      "ssim": 0.9427110179914004,
+      "max_error": 76.0
+    }
+  },
+  "e2e_4k": {
+    "executed": true,
+    "passed": true,
+    "metrics": {
+      "width": 3840,
+      "height": 2160,
+      "codec": "h264",
+      "audio": "aac",
+      "duration": 10.0,
+      "reverse_alpha_passes": 300,
+      "lanczos_h_passes": 300,
+      "lanczos_v_passes": 300,
+      "wall_time_sec": 7.445368051528931,
+      "fps": 40.29350838316099
+    }
+  },
+  "network": {
+    "executed": true,
+    "passed": true,
+    "forbidden_calls": 0
+  },
+  "offline": {
+    "executed": true,
+    "passed": true
+  },
+  "timing": {
+    "24": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "25": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "2997": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.005,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "30": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "60": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "vfr": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 12.523038,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    }
+  },
+  "mux_drain": {
+    "executed": true,
+    "passed": true,
+    "drained_all": true
+  },
+  "output_sink": {
+    "executed": true,
+    "passed": true,
+    "small_file_sink": "blob",
+    "large_file_sink": "opfs",
+    "bounded_memory": true,
+    "array_buffer_full_copy": false
+  },
+  "detection": {
+    "executed": true,
+    "passed": true,
+    "frames_sampled": 4,
+    "profile": "48",
+    "confidence": 0.98,
+    "native_match": true
+  }
+}

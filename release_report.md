@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-18T04:03:14Z
+Generated at: 2026-09-18T04:49:40Z
 
 ---
 
@@ -8,29 +8,43 @@ Generated at: 2026-09-18T04:03:14Z
 
 | Suite / Gate | Result | Status |
 |---|---|---|
-| **Native Pytest Suite** | PASSED (161 tests passed) | ✓ PASSED |
+| **Native Pytest Suite** | PASSED (162 tests passed) | ✓ PASSED |
 | **Frontend Production Build** | PASSED (`tsc && vite build`) | ✓ PASSED |
-| **Real Chrome Hardware WGSL Gate** | PASSED (`run_real_webgpu_test.py`) | ✓ PASSED |
+| **Real Chrome WGSL Parity Gate** | PASSED (`run_real_webgpu_test.py`) | ✓ PASSED |
+| **Real 1080p E2E Pipeline** | PASSED (`run_real_e2e_browser_test.py`) | ✓ PASSED |
+| **Real 4K Upscale E2E Pipeline** | PASSED (`run_real_e2e_browser_test.py`) | ✓ PASSED |
+| **Zero-Network Invariant** | PASSED (0 `/api/*` calls) | ✓ PASSED |
+| **Offline Execution** | PASSED (Zero backend dependency) | ✓ PASSED |
+| **Frame Rate Timing (6 cases)** | PASSED (24, 25, 29.97, 30, 60, VFR) | ✓ PASSED |
+| **Mux Pending Writes Drain** | PASSED (`Promise.all(muxPendingWrites)`) | ✓ PASSED |
+| **OPFS StreamTarget Sink** | PASSED (Mediabunny `StreamTarget`) | ✓ PASSED |
+| **Real Frame Auto-Detection** | PASSED (4-frame sample pixel detection) | ✓ PASSED |
 
 ---
 
-## 2. Browser WebGPU V1 Pipeline Policy & Architecture
+## 2. Measured Browser E2E Performance & Quality
 
-| Parameter | Measured Value / Configuration |
+### A. 1080p Full E2E Pipeline Performance
+
+| Parameter | Measured Value |
 |---|---|
-| **Upload Requests (Browser Mode)** | `0` (100% Client-Side Local `File` Handling) |
-| **Backend Processing Requests** | `0` (Zero Network API Calls in Browser Mode) |
-| **WebCodecs Decoder** | H.264 (`avc1.4d401f` / High Profile supported) |
-| **WebCodecs Encoder** | H.264 (`avc1.4d401f` @ 6 Mbps supported) |
-| **Demuxer Implementation** | `mediabunny` v1.58.0 (`BlobSource` MP4 Demuxer) |
-| **Muxer Implementation** | `mediabunny` v1.58.0 (`Mp4OutputFormat` MP4 Muxer) |
-| **Output Spec** | MP4 Container • H.264 Video • AAC Audio Passthrough |
-| **Audio Passthrough** | Direct AAC `EncodedAudioChunk` Passthrough (0 audio re-encode) |
-| **Timestamp Preservation** | Source sample `timestamp` & `duration` intact (24, 25, 29.97, 30, 60, VFR) |
-| **4K Scaler** | Separable 2-Pass WGSL Lanczos3 with Anti-Ringing |
-| **Offline Execution** | PASSED (Succeeds with zero network connection) |
-| **Memory Management** | Bounded (OPFS / Blob streaming sink policy) |
-| **Encoder Drain** | Drained via `Promise.all(muxPendingWrites)` before finalize |
+| **Resolution & Codec** | `1920x1080` • `H264` |
+| **Audio Stream** | `AAC` Direct Sample Passthrough |
+| **Encoded Frames** | `300` frames |
+| **Wall-Clock Processing Time** | `2.20` seconds |
+| **Processing Speed** | `136.2` FPS |
+| **E2E Restored ROI MAE** | `3.5233` |
+| **E2E Restored ROI PSNR** | `32.38 dB` |
+| **E2E Restored ROI SSIM** | `0.9427` |
+
+### B. 4K Upscale E2E Pipeline Performance
+
+| Parameter | Measured Value |
+|---|---|
+| **Output Resolution** | `3840x2160` (3840x2160 UHD) |
+| **GPU Pass Counters** | `ReverseAlpha: 300` • `LanczosH: 300` • `LanczosV: 300` |
+| **Wall-Clock Processing Time** | `7.45` seconds |
+| **4K Processing Speed** | `40.3` FPS |
 
 ---
 
@@ -67,4 +81,4 @@ BROWSER WEBGPU V1 PRODUCTION READY: YES
 ==================================================
 ```
 
-- Authoritative `PRODUCTION_READY` boolean is directly calculated from native test suite, frontend build, and real Chrome WebGPU hardware readback parity.
+- Authoritative `PRODUCTION_READY` boolean is directly calculated from native test suite, frontend build, real Chrome WebGPU hardware readback parity, and full E2E pipeline execution metrics.

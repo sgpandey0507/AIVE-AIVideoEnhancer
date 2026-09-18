@@ -259,36 +259,27 @@ export default function App() {
         video_id: `browser_local_${Date.now()}`,
         filename: file.name,
         file_path: file.name,
-        codec: probed.codec !== 'unknown' ? probed.codec : 'h264',
+        codec: probed.codec, // Truthful metadata (Requirement 7): preserve 'unknown' if unknown
         width: w,
         height: h,
-        fps: probed.fps > 0 ? probed.fps : 30,
+        fps: probed.fps,
         duration: dur,
         total_frames: totalF,
         audio_streams: audioStreams,
         rotation: 0,
-        pixel_format: probed.pixel_format !== 'unknown' ? probed.pixel_format : 'yuv420p',
+        pixel_format: probed.pixel_format, // Truthful metadata: preserve 'unknown' if unknown
         size_bytes: file.size,
         aspect_ratio: `${w}:${h}`,
       };
 
       setVideoMetadata(localMeta);
-      setCurrentFrame(Math.floor(totalF * 0.35));
+      const initialFrame = Math.floor(totalF * 0.35);
+      setCurrentFrame(initialFrame);
 
-      // Pure Client-side Watermark Detection (initial stub — real detection happens in triggerAutoDetect)
-      const det = detectGeminiWatermarkClientSide({ width: w, height: h, data: new Uint8ClampedArray(0) });
-      setGeminiDetectInfo(det);
-      setMaskGeometry({
-        type: 'rect',
-        rect: { x: det.x, y: det.y, width: det.width, height: det.height },
-        dilation_px: 2,
-        feather_px: 2,
-        ghost_suppression: false,
-        semi_transparent: true,
-      });
+      // Requirement 6: Real automatic detection on file open using actual frame pixels
+      await triggerAutoDetect(localMeta, initialFrame, file);
       return;
     }
-
 
     // NATIVE REFERENCE ENGINE: Server upload workflow
     const formData = new FormData();
@@ -315,15 +306,17 @@ export default function App() {
   };
 
   // Auto-Detect Watermark
-  const triggerAutoDetect = async (meta: VideoMetadata, frameIdx: number = currentFrame) => {
+  const triggerAutoDetect = async (meta: VideoMetadata, frameIdx: number = currentFrame, fileObj: File | null = selectedFile) => {
     setIsDetectingGemini(true);
     const resolvedEngine = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
     const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
 
-    if (isBrowserWebGPU && selectedFile) {
-      // Gate 3: 100% Client-Side Detection on REAL frame pixels - ZERO Network Requests
+    const localFile = fileObj || selectedFile;
+
+    if (isBrowserWebGPU && localFile) {
+      // Gate 3 & Requirement 6: 100% Client-Side Detection on REAL frame pixels - ZERO Network Requests
       try {
-        const frames = await sampleFramesAtFractions(selectedFile, [0.10, 0.35, 0.50, 0.80]);
+        const frames = await sampleFramesAtFractions(localFile, [0.10, 0.35, 0.50, 0.80]);
         let bestDet: GeminiDetectResponse | null = null;
         for (const frameData of frames) {
           const det = detectGeminiWatermarkClientSide(frameData, 0.20);
@@ -331,12 +324,12 @@ export default function App() {
             bestDet = det;
           }
         }
-        const det = bestDet || detectGeminiWatermarkClientSide({ width: meta.width, height: meta.height, data: new Uint8ClampedArray(0) }, 0.20);
-        setGeminiDetectInfo(det);
-        if (det.detected && det.x !== undefined && det.y !== undefined && det.width && det.height) {
+
+        if (bestDet && bestDet.detected && bestDet.x !== undefined && bestDet.y !== undefined && bestDet.width && bestDet.height) {
+          setGeminiDetectInfo(bestDet);
           const newGeom: MaskGeometry = {
             type: 'rect',
-            rect: { x: det.x, y: det.y, width: det.width, height: det.height },
+            rect: { x: bestDet.x, y: bestDet.y, width: bestDet.width, height: bestDet.height },
             dilation_px: 2,
             feather_px: 2,
             ghost_suppression: false,
@@ -347,14 +340,26 @@ export default function App() {
             ...settings,
             ai_provider: 'reverse_alpha',
             is_gemini_watermark: true,
-            reverse_alpha_gain: det.alpha_gain || 1.0,
-            reverse_alpha_profile: det.profile || 'auto',
+            reverse_alpha_gain: bestDet.alpha_gain || 1.0,
+            reverse_alpha_profile: bestDet.profile || 'auto',
           };
           setSettings(newSettings);
-          await fetchCleanedFramePreview(meta.video_id, currentFrame, newGeom, newSettings);
+          await fetchCleanedFramePreview(meta.video_id, currentFrame, newGeom, newSettings, localFile);
+        } else {
+          // Requirement 6: If watermark not confidently detected, display message and do not set fake positive
+          setGeminiDetectInfo({
+            detected: false,
+            confidence: 0.0,
+            message: 'Watermark not confidently detected',
+          });
         }
       } catch (e) {
         console.warn('[App] Browser auto-detect frame sample error:', e);
+        setGeminiDetectInfo({
+          detected: false,
+          confidence: 0.0,
+          message: 'Watermark not confidently detected',
+        });
       } finally {
         setIsDetectingGemini(false);
       }
@@ -427,19 +432,22 @@ export default function App() {
     video_id: string,
     frame_idx: number,
     geom: MaskGeometry = maskGeometry,
-    sett: ProcessingSettings = settings
+    sett: ProcessingSettings = settings,
+    fileObj: File | null = selectedFile
   ) => {
     if (!geom.rect) return;
 
     const resolvedEngine = resolveProcessingEngine(sett.processing_engine || 'auto', webgpuCapabilities);
     const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
 
+    const localFile = fileObj || selectedFile;
+
     if (isBrowserWebGPU) {
       // Gate 5: 100% Client-Side Local Preview via production WebGPU WGSL shader - ZERO Network Requests
-      if (selectedFile && geom.rect) {
+      if (localFile && geom.rect) {
         setIsCleaningFrame(true);
         try {
-          const previewUrl = await browserLocalPreview(selectedFile, geom.rect, {
+          const previewUrl = await browserLocalPreview(localFile, geom.rect, {
             reverse_alpha_gain: sett.reverse_alpha_gain,
             reverse_alpha_profile: sett.reverse_alpha_profile,
           });
