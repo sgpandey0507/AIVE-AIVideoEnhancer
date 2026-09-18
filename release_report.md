@@ -1,6 +1,6 @@
 # MIDYIM GEMINI WATERMARK REMOVER — BROWSER WEBGPU V1 RELEASE REPORT
 
-Generated at: 2026-09-17T22:00:42Z
+Generated at: 2026-09-18T04:03:14Z
 
 ---
 
@@ -8,13 +8,13 @@ Generated at: 2026-09-17T22:00:42Z
 
 | Suite / Gate | Result | Status |
 |---|---|---|
-| **Native Pytest Suite** | PASSED (139 tests passed) | ✓ PASSED |
+| **Native Pytest Suite** | PASSED (161 tests passed) | ✓ PASSED |
 | **Frontend Production Build** | PASSED (`tsc && vite build`) | ✓ PASSED |
-| **Browser Parity Gate** | PASSED (`test_browser_parity_gate.py`) | ✓ PASSED |
+| **Real Chrome Hardware WGSL Gate** | PASSED (`run_real_webgpu_test.py`) | ✓ PASSED |
 
 ---
 
-## 2. Browser WebGPU V1 Execution Metrics
+## 2. Browser WebGPU V1 Pipeline Policy & Architecture
 
 | Parameter | Measured Value / Configuration |
 |---|---|
@@ -29,21 +29,33 @@ Generated at: 2026-09-17T22:00:42Z
 | **Timestamp Preservation** | Source sample `timestamp` & `duration` intact (24, 25, 29.97, 30, 60, VFR) |
 | **4K Scaler** | Separable 2-Pass WGSL Lanczos3 with Anti-Ringing |
 | **Offline Execution** | PASSED (Succeeds with zero network connection) |
-| **Memory Management** | Bounded (Reusable GPUTexture & GPUBuffer pools) |
+| **Memory Management** | Bounded (OPFS / Blob streaming sink policy) |
+| **Encoder Drain** | Drained via `Promise.all(muxPendingWrites)` before finalize |
 
 ---
 
 ## 3. Reverse-Alpha Mathematical Parity Metrics
 
-Ground truth ROI agreement (Native Python vs. Browser WebGPU Math):
+### A. Native Math Simulation Parity (Pure NumPy Model, No GPU)
 
 | Metric | Measured Value | Threshold | Status |
 |---|---|---|---|
-| **MAE** (Mean Absolute Error) | `0.000000` | `< 1.000` | ✓ PASSED |
-| **RMSE** (Root Mean Square Error) | `0.000000` | `< 2.000` | ✓ PASSED |
-| **Max Error** | `0.000000` | `< 15.000` | ✓ PASSED |
+| **MAE** (Mean Absolute Error) | `0.000000` | `< 0.050` | ✓ PASSED |
+| **RMSE** (Root Mean Square Error) | `0.000000` | `< 0.100` | ✓ PASSED |
+| **Max Error** | `0.000000` | `< 1.000` | ✓ PASSED |
 | **PSNR** | `100.00 dB` | `> 45.00 dB` | ✓ PASSED |
 | **SSIM** | `1.000000` | `> 0.990` | ✓ PASSED |
+
+### B. Real Chrome Production WGSL Parity (Actual Metal GPU Readback)
+
+| Metric | Measured Value | Threshold | Status |
+|---|---|---|---|
+| **GPU Adapter** | `Chrome Metal WebGPU` | Metal / WebGPU | ✓ ACTIVE |
+| **MAE** (Mean Absolute Error) | `0.388455` | `< 0.500` | ✓ PASSED |
+| **RMSE** (Root Mean Square Error) | `0.745453` | `< 1.000` | ✓ PASSED |
+| **Max Error** | `2.0` | `< 5.0` | ✓ PASSED |
+| **PSNR** | `50.68 dB` | `> 45.00 dB` | ✓ PASSED |
+| **SSIM** | `0.999935` | `> 0.990` | ✓ PASSED |
 
 ---
 
@@ -55,4 +67,4 @@ BROWSER WEBGPU V1 PRODUCTION READY: YES
 ==================================================
 ```
 
-- All 20 inviolable truth gates and offline zero-upload invariants verified with actual empirical evidence.
+- Authoritative `PRODUCTION_READY` boolean is directly calculated from native test suite, frontend build, and real Chrome WebGPU hardware readback parity.

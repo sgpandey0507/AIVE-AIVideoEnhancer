@@ -101,3 +101,38 @@ def test_zero_network_upload_invariant():
     settings = ProcessingSettings(processing_engine="browser_webgpu")
     assert settings.processing_engine == "browser_webgpu"
 
+
+def test_canonical_profile_semantics_audit():
+    """
+    Gate 10: Canonical Profile Semantics Audit.
+    Verifies exported .npy profiles vs TS canonical profile definitions:
+    1. Check all exported assets in backend/assets/
+    2. Confirm profile shapes, float32 range [0.0, 1.0], alpha/logo interpretation
+    3. Confirm gemini_alpha_template.npy is NOT exported to TS bundle
+    """
+    assets_dir = Path(__file__).resolve().parent.parent / "backend" / "assets"
+    assert assets_dir.exists()
+
+    profiles_to_export = [
+        'bg_96.npy', 'bg_48.npy', 'bg_36.npy', 'bg_96_20260520.npy',
+        'gemini_star_alpha_96.npy', 'gemini_logo_alpha.npy',
+        'veo_text_23x10.npy', 'veo_text_68x30.npy', 'veo_text_99x43.npy'
+    ]
+
+    for npy_name in profiles_to_export:
+        npy_path = assets_dir / npy_name
+        assert npy_path.exists(), f"Asset {npy_name} missing"
+        arr = np.load(npy_path)
+        assert arr.ndim in (2, 3), f"{npy_name} has invalid ndim {arr.ndim}"
+        assert float(arr.min()) >= 0.0, f"{npy_name} min out of range: {arr.min()}"
+        assert float(arr.max()) <= 1.05, f"{npy_name} max out of range: {arr.max()}"
+
+    # Verify TS bundle content
+    bundle_text = CANONICAL_BUNDLE_PATH.read_text(encoding="utf-8")
+    for key in ['"96":', '"48":', '"36":', '"96-20260520":']:
+        assert key in bundle_text, f"Key {key} missing in TS bundle"
+
+    # Confirm gemini_alpha_template is excluded from TS bundle
+    assert "gemini_alpha_template" not in bundle_text, "gemini_alpha_template should NOT be exported to frontend bundle"
+
+

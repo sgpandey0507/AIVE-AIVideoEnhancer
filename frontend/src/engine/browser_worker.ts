@@ -11,7 +11,6 @@ import {
   Mp4InputFormat,
   Output,
   Mp4OutputFormat,
-  BufferTarget,
   EncodedPacket,
   EncodedVideoPacketSource,
   EncodedAudioPacketSource,
@@ -19,6 +18,7 @@ import {
 } from 'mediabunny';
 import { CANONICAL_WATERMARK_PROFILES, WatermarkProfileData } from './canonical_watermark_profiles';
 import { WGSL_SHADERS } from './wgsl_shaders';
+import { createOutputSink, OutputSinkType } from './browser_output_sink';
 
 export interface WorkerProcessRequest {
   file: File;
@@ -42,11 +42,14 @@ export interface WorkerProgressMessage {
   percentage: number;
   fps: number;
   message: string;
+  output_sink: OutputSinkType;
 }
 
 export interface WorkerSuccessMessage {
   type: 'completed';
   blob: Blob;
+  output_sink: 'blob' | 'opfs' | 'filesystem';
+  passesExecuted: { reverseAlpha: number; lanczosH: number; lanczosV: number };
 }
 
 export interface WorkerErrorMessage {
@@ -242,10 +245,11 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       ],
     });
 
-    // 4. Mediabunny MP4 Output & Muxer Setup
-    const bufferTarget = new BufferTarget();
+    // 4. Mediabunny MP4 Output & Muxer Setup — Gate 8: tiered output sink
+    const estimatedBytes = Math.round(srcDurationSec * 6000000 / 8);
+    const outputSink = await createOutputSink(estimatedBytes);
     const outputFormat = new Mp4OutputFormat();
-    const output = new Output({ target: bufferTarget, format: outputFormat });
+    const output = new Output({ target: outputSink.mediabunnyTarget, format: outputFormat });
 
     const videoSource = new EncodedVideoPacketSource('avc');
     output.addVideoTrack(videoSource);
@@ -276,8 +280,11 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     let processedFrameCount = 0;
     const startTime = performance.now();
 
+    // Gate 7: collect all async mux writes so we can drain them before closing the source.
+    const muxPendingWrites: Promise<void>[] = [];
+
     const videoEncoder = new VideoEncoder({
-      output: async (chunk, meta) => {
+      output: (chunk, meta) => {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         const packet = new EncodedPacket(
@@ -286,7 +293,8 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           chunk.timestamp / 1e6,
           (chunk.duration || 33333) / 1e6
         );
-        await videoSource.add(packet, meta);
+        // Gate 7: push (don't await) so encoder callbacks stay synchronous.
+        muxPendingWrites.push(videoSource.add(packet, meta));
       },
       error: (err) => {
         console.error('WebCodecs VideoEncoder Error:', err);
@@ -317,6 +325,9 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     let nextFrameToProcess = 0;
     const frameQueue = new Map<number, { frame: VideoFrame; timestamp: number; duration: number }>();
     let isProcessingQueue = false;
+
+    // Gate 7: GPU render-pass execution counters (for Gate 11 telemetry)
+    let passesExecuted = { reverseAlpha: 0, lanczosH: 0, lanczosV: 0 };
 
     async function processFrameQueue() {
       if (isProcessingQueue) return;
@@ -351,6 +362,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             renderPass.setBindGroup(0, reverseAlphaBindGroup);
             renderPass.draw(6, 1, 0, 0);
             renderPass.end();
+            passesExecuted.reverseAlpha++;
           } else {
             // 3-Pass 4K Pipeline: Pass 1 (Reverse-Alpha) -> Pass 2 (Lanczos H) -> Pass 3 (Lanczos V)
             const pass1 = commandEncoder.beginRenderPass({
@@ -365,6 +377,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass1.setBindGroup(0, reverseAlphaBindGroup);
             pass1.draw(6, 1, 0, 0);
             pass1.end();
+            passesExecuted.reverseAlpha++;
 
             const hBindGroup = device.createBindGroup({
               layout: lanczosPipeline.getBindGroupLayout(0),
@@ -387,6 +400,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass2.setBindGroup(0, hBindGroup);
             pass2.draw(6, 1, 0, 0);
             pass2.end();
+            passesExecuted.lanczosH++;
 
             const vBindGroup = device.createBindGroup({
               layout: lanczosPipeline.getBindGroupLayout(0),
@@ -409,6 +423,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             pass3.setBindGroup(0, vBindGroup);
             pass3.draw(6, 1, 0, 0);
             pass3.end();
+            passesExecuted.lanczosV++;
           }
 
           device.queue.submit([commandEncoder.finish()]);
@@ -435,7 +450,8 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
             estimatedTotalFrames,
             pct,
             fps,
-            `Processing frame ${processedFrameCount} (${fps.toFixed(1)} FPS)`
+            `Processing frame ${processedFrameCount} (${fps.toFixed(1)} FPS)`,
+            outputSink.report.sinkType
           );
         } catch (err: any) {
           console.error('Frame processing error:', err);
@@ -491,20 +507,25 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     }
     await videoEncoder.flush();
 
+    // Gate 7: Ensure all pending encoded packet writes are fully flushed/muxed
+    await Promise.all(muxPendingWrites);
+
     videoSource.close();
     await output.finalize();
 
-    const outputBuffer = bufferTarget.buffer;
-    if (!outputBuffer || outputBuffer.byteLength === 0) {
-      throw new Error('Local MP4 muxing generated empty output buffer.');
+    // Gate 8: Get output blob from output sink
+    const cleanBlob = await outputSink.getOutputBlob();
+    if (!cleanBlob || cleanBlob.size === 0) {
+      throw new Error('Local MP4 muxing generated empty output blob.');
     }
 
-    const cleanBlob = new Blob([outputBuffer], { type: 'video/mp4' });
-    postProgress(processedFrameCount, processedFrameCount, 100, 0, 'Watermark removal complete!');
+    postProgress(processedFrameCount, processedFrameCount, 100, 0, 'Watermark removal complete!', outputSink.report.sinkType);
 
     const successMsg: WorkerSuccessMessage = {
       type: 'completed',
       blob: cleanBlob,
+      output_sink: outputSink.report.sinkType,
+      passesExecuted,
     };
     self.postMessage(successMsg);
 
@@ -517,7 +538,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
   }
 };
 
-function postProgress(current: number, total: number, percentage: number, fps: number, message: string) {
+function postProgress(current: number, total: number, percentage: number, fps: number, message: string, output_sink: OutputSinkType = 'blob') {
   const msg: WorkerProgressMessage = {
     type: 'progress',
     current_frame: current,
@@ -525,6 +546,7 @@ function postProgress(current: number, total: number, percentage: number, fps: n
     percentage,
     fps,
     message,
+    output_sink,
   };
   self.postMessage(msg);
 }

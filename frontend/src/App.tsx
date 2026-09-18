@@ -26,6 +26,12 @@ import { BrowserWebGPUEngine } from './engine/browser_engine';
 import { BrowserEnginePreview } from './components/BrowserEnginePreview';
 import { detectGeminiWatermarkClientSide } from './engine/gemini_detector';
 import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
+// Gate 3: Real frame sampling for browser auto-detection
+import { sampleFramesAtFractions } from './engine/browser_frame_sampler';
+// Gate 5: Local browser preview via production WebGPU shader
+import { browserLocalPreview } from './engine/browser_preview';
+// Gate 6: Real metadata probe via Mediabunny
+import { probeBrowserVideoMetadata } from './engine/browser_metadata_probe';
 
 export default function App() {
   const [videoMetadata, setVideoMetadata] = useState<VideoMetadata | null>(null);
@@ -203,33 +209,65 @@ export default function App() {
 
     if (isBrowserMode) {
       // 100% LOCAL BROWSER SOURCE INSPECTION - 0 NETWORK REQUESTS
-      const objectUrl = URL.createObjectURL(file);
-      const tempVideo = document.createElement('video');
-      tempVideo.src = objectUrl;
+      // Gate 6: Use Mediabunny to probe real metadata before displaying UI
+      let probed;
+      try {
+        probed = await probeBrowserVideoMetadata(file);
+      } catch {
+        // Fallback: use HTMLVideoElement for minimal dimension/duration
+        const objectUrl = URL.createObjectURL(file);
+        const tempVideo = document.createElement('video');
+        tempVideo.src = objectUrl;
+        tempVideo.muted = true;
+        await new Promise((res) => {
+          tempVideo.onloadedmetadata = () => res(true);
+          tempVideo.onerror = () => res(false);
+        });
+        URL.revokeObjectURL(objectUrl);
+        probed = {
+          width: tempVideo.videoWidth || 1920,
+          height: tempVideo.videoHeight || 1080,
+          duration: tempVideo.duration || 1.0,
+          codec: 'unknown',
+          fps: 0,
+          fps_source: 'unknown' as const,
+          total_frames: 0,
+          audio_codec: null,
+          audio_stream_count: 0,
+          pixel_format: 'unknown',
+          size_bytes: file.size,
+        };
+      }
 
-      await new Promise((res) => {
-        tempVideo.onloadedmetadata = () => res(true);
-        tempVideo.onerror = () => res(false);
-      });
+      const w = probed.width;
+      const h = probed.height;
+      const dur = probed.duration;
+      // Derive total_frames: measured > estimated > fallback
+      const totalF = probed.total_frames > 0
+        ? probed.total_frames
+        : probed.fps > 0
+          ? Math.max(1, Math.round(dur * probed.fps))
+          : Math.max(1, Math.round(dur * 30)); // last resort
 
-      const w = tempVideo.videoWidth || 1920;
-      const h = tempVideo.videoHeight || 1080;
-      const dur = tempVideo.duration || 1.0;
-      const totalF = Math.max(1, Math.round(dur * 30));
+      // Build audio_streams from real probe
+      const audioStreams: Array<{ index: number; codec_name: string }> = [];
+      if (probed.audio_stream_count > 0) {
+        audioStreams.push({ index: 1, codec_name: probed.audio_codec || 'unknown' });
+      }
 
       const localMeta: VideoMetadata = {
         video_id: `browser_local_${Date.now()}`,
         filename: file.name,
         file_path: file.name,
-        codec: 'h264',
+        codec: probed.codec !== 'unknown' ? probed.codec : 'h264',
         width: w,
         height: h,
-        fps: 30,
+        fps: probed.fps > 0 ? probed.fps : 30,
         duration: dur,
         total_frames: totalF,
-        audio_streams: [{ index: 1, codec_name: 'aac' }],
+        audio_streams: audioStreams,
         rotation: 0,
-        pixel_format: 'yuv420p',
+        pixel_format: probed.pixel_format !== 'unknown' ? probed.pixel_format : 'yuv420p',
         size_bytes: file.size,
         aspect_ratio: `${w}:${h}`,
       };
@@ -237,7 +275,7 @@ export default function App() {
       setVideoMetadata(localMeta);
       setCurrentFrame(Math.floor(totalF * 0.35));
 
-      // Pure Client-side Watermark Detection
+      // Pure Client-side Watermark Detection (initial stub — real detection happens in triggerAutoDetect)
       const det = detectGeminiWatermarkClientSide({ width: w, height: h, data: new Uint8ClampedArray(0) });
       setGeminiDetectInfo(det);
       setMaskGeometry({
@@ -250,6 +288,7 @@ export default function App() {
       });
       return;
     }
+
 
     // NATIVE REFERENCE ENGINE: Server upload workflow
     const formData = new FormData();
@@ -281,21 +320,44 @@ export default function App() {
     const resolvedEngine = resolveProcessingEngine(settings.processing_engine || 'auto', webgpuCapabilities);
     const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
 
-    if (isBrowserWebGPU) {
-      // 100% Client-Side Detection - ZERO Network Requests
-      const det = detectGeminiWatermarkClientSide({ width: meta.width, height: meta.height, data: new Uint8ClampedArray(0) }, 0.20);
-      setGeminiDetectInfo(det);
-      if (det.detected) {
-        setMaskGeometry({
-          type: 'rect',
-          rect: { x: det.x, y: det.y, width: det.width, height: det.height },
-          dilation_px: 2,
-          feather_px: 2,
-          ghost_suppression: false,
-          semi_transparent: true,
-        });
+    if (isBrowserWebGPU && selectedFile) {
+      // Gate 3: 100% Client-Side Detection on REAL frame pixels - ZERO Network Requests
+      try {
+        const frames = await sampleFramesAtFractions(selectedFile, [0.10, 0.35, 0.50, 0.80]);
+        let bestDet: GeminiDetectResponse | null = null;
+        for (const frameData of frames) {
+          const det = detectGeminiWatermarkClientSide(frameData, 0.20);
+          if (det.detected && (!bestDet || (det.confidence || 0) > (bestDet.confidence || 0))) {
+            bestDet = det;
+          }
+        }
+        const det = bestDet || detectGeminiWatermarkClientSide({ width: meta.width, height: meta.height, data: new Uint8ClampedArray(0) }, 0.20);
+        setGeminiDetectInfo(det);
+        if (det.detected && det.x !== undefined && det.y !== undefined && det.width && det.height) {
+          const newGeom: MaskGeometry = {
+            type: 'rect',
+            rect: { x: det.x, y: det.y, width: det.width, height: det.height },
+            dilation_px: 2,
+            feather_px: 2,
+            ghost_suppression: false,
+            semi_transparent: true,
+          };
+          setMaskGeometry(newGeom);
+          const newSettings: ProcessingSettings = {
+            ...settings,
+            ai_provider: 'reverse_alpha',
+            is_gemini_watermark: true,
+            reverse_alpha_gain: det.alpha_gain || 1.0,
+            reverse_alpha_profile: det.profile || 'auto',
+          };
+          setSettings(newSettings);
+          await fetchCleanedFramePreview(meta.video_id, currentFrame, newGeom, newSettings);
+        }
+      } catch (e) {
+        console.warn('[App] Browser auto-detect frame sample error:', e);
+      } finally {
+        setIsDetectingGemini(false);
       }
-      setIsDetectingGemini(false);
       return;
     }
 
@@ -373,9 +435,25 @@ export default function App() {
     const isBrowserWebGPU = resolvedEngine.engine === 'browser_webgpu';
 
     if (isBrowserWebGPU) {
-      // 100% Client-Side Preview - ZERO Network Requests
-      setIsCleaningFrame(false);
-      setCleanedFrameUrl(null);
+      // Gate 5: 100% Client-Side Local Preview via production WebGPU WGSL shader - ZERO Network Requests
+      if (selectedFile && geom.rect) {
+        setIsCleaningFrame(true);
+        try {
+          const previewUrl = await browserLocalPreview(selectedFile, geom.rect, {
+            reverse_alpha_gain: sett.reverse_alpha_gain,
+            reverse_alpha_profile: sett.reverse_alpha_profile,
+          });
+          setCleanedFrameUrl(previewUrl);
+        } catch (e) {
+          console.warn('[App] Browser local preview error:', e);
+          setCleanedFrameUrl(null);
+        } finally {
+          setIsCleaningFrame(false);
+        }
+      } else {
+        setIsCleaningFrame(false);
+        setCleanedFrameUrl(null);
+      }
       return;
     }
 
@@ -742,8 +820,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Hidden Video Element for WebGPU Frame Extraction */}
-      {videoMetadata && (
+      {/* Hidden Video Element for Server Engine Frame Extraction */}
+      {videoMetadata && settings.processing_engine !== 'browser_webgpu' && (
         <video
           ref={videoElementRef}
           src={`/api/video/${videoMetadata.video_id}/stream`}

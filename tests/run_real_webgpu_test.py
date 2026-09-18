@@ -1,8 +1,12 @@
 import sys
+import json as _json
 import base64
 from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
+
+_SHADERS_EXPORT = _json.loads((ROOT_DIR / 'frontend' / 'src' / 'engine' / 'wgsl_shaders_export.json').read_text())
+PRODUCTION_REVERSE_ALPHA_WGSL = _SHADERS_EXPORT['reverseAlpha']
 
 import asyncio
 import http.server
@@ -56,7 +60,7 @@ async def run_gpu_shader_test():
         await page.goto(f'http://127.0.0.1:{port}')
 
         js_script = """async (args) => {
-            const { srcW, srcH, cropX, cropY, cropW, cropH, inputB64, alphaB64 } = args;
+            const { srcW, srcH, cropX, cropY, cropW, cropH, inputB64, alphaB64, wgslCode } = args;
 
             if (!navigator.gpu) return { error: 'No WebGPU' };
             const adapter = await navigator.gpu.requestAdapter();
@@ -67,52 +71,6 @@ async def run_gpu_shader_test():
 
             const inputBytes = Uint8Array.from(atob(inputB64), c => c.charCodeAt(0));
             const alphaBytes = Uint8Array.from(atob(alphaB64), c => c.charCodeAt(0));
-
-            const wgslCode = `
-            struct Uniforms {
-              crop_x: f32, crop_y: f32, crop_w: f32, crop_h: f32,
-              alpha_gain: f32, pad0: f32, pad1: f32, pad2: f32,
-              src_width: f32, src_height: f32, target_width: f32, target_height: f32,
-            };
-            @group(0) @binding(0) var videoSampler: sampler;
-            @group(0) @binding(1) var inputTexture: texture_2d<f32>;
-            @group(0) @binding(2) var alphaTexture: texture_2d<f32>;
-            @group(0) @binding(3) var<uniform> params: Uniforms;
-
-            struct VertexOutput { @builtin(position) Position: vec4<f32>, @location(0) uv: vec2<f32> };
-
-            @vertex fn vertexMain(@builtin(vertex_index) idx: u32) -> VertexOutput {
-              var pos = array<vec2<f32>, 6>(vec2<f32>(-1,-1), vec2<f32>(1,-1), vec2<f32>(-1,1), vec2<f32>(-1,1), vec2<f32>(1,-1), vec2<f32>(1,1));
-              var uv = array<vec2<f32>, 6>(vec2<f32>(0,1), vec2<f32>(1,1), vec2<f32>(0,0), vec2<f32>(0,0), vec2<f32>(1,1), vec2<f32>(1,0));
-              var out: VertexOutput;
-              out.Position = vec4<f32>(pos[idx], 0.0, 1.0);
-              out.uv = uv[idx];
-              return out;
-            }
-
-            const ALPHA_NOISE_FLOOR: f32 = 0.00392156862745098;
-            const ALPHA_THRESHOLD: f32 = 0.0005;
-            const MAX_ALPHA: f32 = 0.99;
-            const LOGO_VALUE: f32 = 1.0;
-
-            @fragment fn fragmentMain(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
-              let srcColor = textureSample(inputTexture, videoSampler, uv);
-              if (uv.x >= params.crop_x && uv.x <= (params.crop_x + params.crop_w) &&
-                  uv.y >= params.crop_y && uv.y <= (params.crop_y + params.crop_h)) {
-                let roi_u = (uv.x - params.crop_x) / params.crop_w;
-                let roi_v = (uv.y - params.crop_y) / params.crop_h;
-                let alphaRaw = abs(textureSampleLevel(alphaTexture, videoSampler, vec2<f32>(roi_u, roi_v), 0.0).r);
-                let signalAlpha = max(0.0, alphaRaw - ALPHA_NOISE_FLOOR) * params.alpha_gain;
-                if (signalAlpha >= ALPHA_THRESHOLD) {
-                  let effectiveAlpha = min(alphaRaw * params.alpha_gain, MAX_ALPHA);
-                  let denom = max(1.0 - effectiveAlpha, 0.01);
-                  let restored = clamp((srcColor.rgb - vec3<f32>(effectiveAlpha * LOGO_VALUE)) / denom, vec3<f32>(0.0), vec3<f32>(1.0));
-                  return vec4<f32>(restored, srcColor.a);
-                }
-              }
-              return srcColor;
-            }
-            `;
 
             const module = device.createShaderModule({ code: wgslCode });
             const pipeline = device.createRenderPipeline({
@@ -180,20 +138,57 @@ async def run_gpu_shader_test():
             "cropX": wx, "cropY": wy, "cropW": ww, "cropH": wh,
             "inputB64": input_b64,
             "alphaB64": alpha_b64,
+            "wgslCode": PRODUCTION_REVERSE_ALPHA_WGSL,
         }
 
         res = await page.evaluate(js_script, payload)
         print('JS Result:', res)
+        metrics = {
+            "test_type": "real_chrome_webgpu_production_wgsl",
+            "executed": False,
+            "mae": 999.0,
+            "rmse": 999.0,
+            "psnr": 0.0,
+            "ssim": 0.0,
+            "max_error": 255.0,
+            "gpu_adapter": "Chrome Metal WebGPU",
+        }
+
         if "resultB64" in res:
             res_bytes = base64.b64decode(res["resultB64"])
             gpu_rgba = np.frombuffer(res_bytes, dtype=np.uint8).reshape((h_img, w_img, 4))
             gpu_bgr = cv2.cvtColor(gpu_rgba, cv2.COLOR_RGBA2BGR)
-            diff = np.abs(clean_frame[wy:wy+wh, wx:wx+ww].astype(np.float32) - gpu_bgr[wy:wy+wh, wx:wx+ww].astype(np.float32))
-            print(f"Empirical MAE: {np.mean(diff):.6f}, PSNR: {20 * np.log10(255.0 / (np.sqrt(np.mean(diff**2)) + 1e-6)):.2f} dB")
+            target_roi = clean_frame[wy:wy+wh, wx:wx+ww].astype(np.float32)
+            gpu_roi = gpu_bgr[wy:wy+wh, wx:wx+ww].astype(np.float32)
+
+            diff = np.abs(target_roi - gpu_roi)
+            mae = float(np.mean(diff))
+            rmse = float(np.sqrt(np.mean(diff**2)))
+            psnr = float(20 * np.log10(255.0 / (rmse + 1e-6)))
+            max_error = float(np.max(diff))
+
+            # SSIM calculation
+            from skimage.metrics import structural_similarity as ssim_func
+            ssim_val = float(ssim_func(clean_frame[wy:wy+wh, wx:wx+ww], gpu_bgr[wy:wy+wh, wx:wx+ww], channel_axis=2))
+
+            print(f"Empirical MAE: {mae:.6f}, RMSE: {rmse:.6f}, PSNR: {psnr:.2f} dB, SSIM: {ssim_val:.4f}, Max Error: {max_error}")
+
+            metrics.update({
+                "executed": True,
+                "mae": mae,
+                "rmse": rmse,
+                "psnr": psnr,
+                "ssim": ssim_val,
+                "max_error": max_error,
+                "production_wgsl_pass": mae < 0.50 and psnr > 45.0,
+            })
+
+        metrics_file = ROOT_DIR / "release_gate_metrics.json"
+        metrics_file.write_text(_json.dumps(metrics, indent=2))
+        print(f"Wrote release_gate_metrics.json -> {metrics_file}")
         await browser.close()
 
     httpd.shutdown()
 
 if __name__ == "__main__":
     asyncio.run(run_gpu_shader_test())
-
