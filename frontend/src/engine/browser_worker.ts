@@ -472,6 +472,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       height: targetHeight,
       bitrate: targetBitrate,
       framerate: Math.round(estimatedFps),
+      hardwareAcceleration: 'prefer-hardware',
     });
 
     // 7. Ordered Frame Queue & WebCodecs VideoDecoder Loop
@@ -586,9 +587,12 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           gpu_submit_ms += performance.now() - tSubmitStart;
           traceItem.gpuSubmitted = performance.now();
 
-          const tSyncStart = performance.now();
-          await device.queue.onSubmittedWorkDone();
-          gpu_sync_ms += performance.now() - tSyncStart;
+          // Stage 10 Optimization: Pipelined GPU sync — await onSubmittedWorkDone every 8 frames or before flush
+          if (processedFrameCount % 8 === 0) {
+            const tSyncStart = performance.now();
+            await device.queue.onSubmittedWorkDone();
+            gpu_sync_ms += performance.now() - tSyncStart;
+          }
           traceItem.gpuCompleted = performance.now();
 
           // Stage 11: processed VideoFrame construction
