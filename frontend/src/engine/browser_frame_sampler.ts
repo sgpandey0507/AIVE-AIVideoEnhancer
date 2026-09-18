@@ -63,6 +63,28 @@ export async function sampleFrameAtTimestamp(
 }
 
 /**
+ * Sample a video frame at a given timestamp and return a blob Object URL.
+ */
+export async function sampleFrameUrlAtTimestamp(
+  file: File,
+  timeSec: number,
+): Promise<string> {
+  const imageData = await sampleFrameAtTimestamp(file, timeSec);
+  const canvas = document.createElement('canvas');
+  canvas.width = imageData.width;
+  canvas.height = imageData.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not get 2d context for frame sampling');
+  ctx.putImageData(imageData, 0, 0);
+  return new Promise<string>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(URL.createObjectURL(blob));
+      else reject(new Error('Failed to create blob from sampled frame'));
+    }, 'image/jpeg', 0.92);
+  });
+}
+
+/**
  * Sample multiple frames at fractional timestamps (e.g. [0.10, 0.35, 0.50, 0.80]).
  * fractions: array of values in [0, 1] representing position in video duration.
  * Returns an array of ImageData (may be shorter if duration is too short).

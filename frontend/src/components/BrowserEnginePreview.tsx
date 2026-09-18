@@ -80,7 +80,7 @@ export const BrowserEnginePreview: React.FC<BrowserEnginePreviewProps> = ({
         <div className="pt-2 flex gap-3">
           <a
             href={progress.blob_url}
-            download="watermark_removed_webgpu.webm"
+            download="watermark_removed_webgpu.mp4"
             onClick={onDownload}
             className="flex-1 py-2.5 px-4 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-violet-600/30 flex items-center justify-center gap-2 transition-all"
           >

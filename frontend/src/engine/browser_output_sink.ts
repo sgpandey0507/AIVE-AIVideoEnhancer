@@ -25,6 +25,33 @@ export interface BrowserOutputSink {
 }
 
 /**
+ * Cleanup stale OPFS spool files created by MIDYIM.
+ * Deletes files matching `midyim_spool_*.mp4`.
+ */
+export async function cleanupStaleOpfsFiles(): Promise<number> {
+  if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.getDirectory) {
+    return 0;
+  }
+  let cleanedCount = 0;
+  try {
+    const root = await navigator.storage.getDirectory();
+    for await (const [name] of (root as any).entries()) {
+      if (name.startsWith('midyim_spool_')) {
+        try {
+          await root.removeEntry(name);
+          cleanedCount++;
+        } catch {
+          // Skip if file is locked or in use
+        }
+      }
+    }
+  } catch {
+    // Ignore OPFS access errors
+  }
+  return cleanedCount;
+}
+
+/**
  * Select the appropriate output sink based on estimated file size and environment capability.
  * @param estimatedBytes Estimated output file size in bytes
  * @param thresholdBytes Optional threshold to force OPFS/streaming target for tests
@@ -33,6 +60,9 @@ export async function createOutputSink(
   estimatedBytes: number,
   thresholdBytes = BLOB_SIZE_THRESHOLD_BYTES
 ): Promise<BrowserOutputSink> {
+  // Clean up any stale OPFS files from previous runs
+  cleanupStaleOpfsFiles().catch(() => {});
+
   const isLargeFile = estimatedBytes > thresholdBytes;
 
   if (isLargeFile && typeof navigator !== 'undefined' && navigator.storage && navigator.storage.getDirectory) {

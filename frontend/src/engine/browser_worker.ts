@@ -51,6 +51,7 @@ export interface WorkerSuccessMessage {
   blob: Blob;
   output_sink: 'blob' | 'opfs' | 'filesystem';
   passesExecuted: { reverseAlpha: number; lanczosH: number; lanczosV: number };
+  muxCounters: { encoderChunksEmitted: number; muxAddsStarted: number; muxAddsCompleted: number };
 }
 
 export interface WorkerErrorMessage {
@@ -291,9 +292,13 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
 
     // Gate 7: collect all async mux writes so we can drain them before closing the source.
     const muxPendingWrites: Promise<void>[] = [];
+    let encoderChunksEmitted = 0;
+    let muxAddsStarted = 0;
+    let muxAddsCompleted = 0;
 
     const videoEncoder = new VideoEncoder({
       output: (chunk, meta) => {
+        encoderChunksEmitted++;
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         const packet = new EncodedPacket(
@@ -302,8 +307,12 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
           chunk.timestamp / 1e6,
           (chunk.duration || 33333) / 1e6
         );
-        // Gate 7: push (don't await) so encoder callbacks stay synchronous.
-        muxPendingWrites.push(videoSource.add(packet, meta));
+        // Push async write so encoder callbacks stay synchronous.
+        muxAddsStarted++;
+        const writePromise = videoSource.add(packet, meta).then(() => {
+          muxAddsCompleted++;
+        });
+        muxPendingWrites.push(writePromise);
       },
       error: (err) => {
         console.error('WebCodecs VideoEncoder Error:', err);
@@ -535,8 +544,13 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     }
     await videoEncoder.flush();
 
-    // Gate 7: Ensure all pending encoded packet writes are fully flushed/muxed
+    // Gate 7 & 11: Ensure all pending encoded packet writes are fully flushed/muxed
     await Promise.all(muxPendingWrites);
+
+    const muxCounters = { encoderChunksEmitted, muxAddsStarted, muxAddsCompleted };
+    if (muxAddsStarted !== muxAddsCompleted || muxAddsCompleted < encoderChunksEmitted) {
+      console.warn(`[Worker] Mux counter warning: emitted=${encoderChunksEmitted}, started=${muxAddsStarted}, completed=${muxAddsCompleted}`);
+    }
 
     videoSource.close();
     await output.finalize();
@@ -554,6 +568,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
       blob: cleanBlob,
       output_sink: outputSink.report.sinkType,
       passesExecuted,
+      muxCounters,
     };
     self.postMessage(successMsg);
 

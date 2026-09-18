@@ -61,6 +61,11 @@ def generate_report():
     print("5. Executing Real E2E Browser Harness...")
     run_cmd("./venv/bin/python tests/run_real_e2e_browser_test.py")
 
+    # 6. Real Full React UI Playwright Gate
+    print("6. Executing Real Full React UI Playwright Gate...")
+    ui_code, ui_out = run_cmd("./venv/bin/pytest tests/test_browser_full_ui_e2e.py -v")
+    g_full_ui = (ui_code == 0)
+
     e2e_metrics = {}
     if E2E_METRICS_PATH.exists():
         try: e2e_metrics = json.loads(E2E_METRICS_PATH.read_text(encoding="utf-8"))
@@ -136,7 +141,8 @@ def generate_report():
         timing_all_pass and
         g_mux and
         g_sink and
-        g_det
+        g_det and
+        g_full_ui
     )
 
     m_1080 = e1080.get("metrics", {})
@@ -163,6 +169,7 @@ Generated at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 | **Mux Pending Writes Drain** | {'PASSED' if g_mux else 'NOT TESTED'} (`Promise.all(muxPendingWrites)`) | {'✓ PASSED' if g_mux else '✗ FAILED'} |
 | **OPFS StreamTarget Sink** | {'PASSED' if g_sink else 'NOT TESTED'} (Mediabunny `StreamTarget`) | {'✓ PASSED' if g_sink else '✗ FAILED'} |
 | **Real Frame Auto-Detection** | {'PASSED' if g_det else 'NOT TESTED'} (4-frame sample pixel detection) | {'✓ PASSED' if g_det else '✗ FAILED'} |
+| **Full React UI Playwright Gate** | {'PASSED' if g_full_ui else 'NOT TESTED'} (`test_browser_full_ui_e2e.py`) | {'✓ PASSED' if g_full_ui else '✗ FAILED'} |
 
 ---
 

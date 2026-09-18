@@ -27,7 +27,7 @@ import { BrowserEnginePreview } from './components/BrowserEnginePreview';
 import { detectGeminiWatermarkClientSide } from './engine/gemini_detector';
 import { WebGPUCapabilityResult, BrowserEngineProgress } from './types';
 // Gate 3: Real frame sampling for browser auto-detection
-import { sampleFramesAtFractions } from './engine/browser_frame_sampler';
+import { sampleFramesAtFractions, sampleFrameUrlAtTimestamp } from './engine/browser_frame_sampler';
 // Gate 5: Local browser preview via production WebGPU shader
 import { browserLocalPreview } from './engine/browser_preview';
 // Gate 6: Real metadata probe via Mediabunny
@@ -57,6 +57,9 @@ export default function App() {
   useEffect(() => {
     probeWebGPUCapabilities().then((res) => {
       setWebgpuCapabilities(res);
+      if (res.has_webgpu && res.has_webcodecs_decoder) {
+        setSettings((s) => ({ ...s, processing_engine: 'browser_webgpu' }));
+      }
     });
   }, []);
 
@@ -116,7 +119,7 @@ export default function App() {
     sharpen_mode: 'auto',
     pixel_format_mode: 'auto',
     grain_preservation: true,
-    processing_engine: 'server',
+    processing_engine: 'browser_webgpu',
     dynamic_range_mode: 'preserve',
     hdr_style: 'bright',
     hdr_peak: 600,
@@ -155,14 +158,52 @@ export default function App() {
   const [activeJob, setActiveJob] = useState<JobManifest | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [browserOriginalFrameUrl, setBrowserOriginalFrameUrl] = useState<string | null>(null);
+
+  // Local original frame sampling for Browser WebGPU mode (0 Network Requests)
+  useEffect(() => {
+    if (settings.processing_engine !== 'browser_webgpu' || !selectedFile || !videoMetadata) {
+      return;
+    }
+    let isSubscribed = true;
+    const dur = videoMetadata.duration || 1.0;
+    const tf = videoMetadata.total_frames > 0 ? (currentFrame / videoMetadata.total_frames) : 0;
+    const t = Math.min(Math.max(tf * dur, 0), Math.max(0, dur - 0.05));
+
+    sampleFrameUrlAtTimestamp(selectedFile, t)
+      .then((url) => {
+        if (isSubscribed) {
+          setBrowserOriginalFrameUrl((old) => {
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+            return url;
+          });
+        } else {
+          URL.revokeObjectURL(url);
+        }
+      })
+      .catch((e) => {
+        console.warn('[App] Local original frame sampling error:', e);
+      });
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [currentFrame, selectedFile, settings.processing_engine, videoMetadata]);
+
   // Frame URL Cache
   const frameSrc = videoMetadata
     ? `/api/video/${videoMetadata.video_id}/frame/${currentFrame}`
     : null;
 
-  // Poll Active Job Progress
+  const effectiveOriginalFrameUrl = (
+    settings.processing_engine === 'browser_webgpu'
+      ? browserOriginalFrameUrl
+      : frameSrc
+  ) || '';
+
+  // Poll Active Job Progress (Native Reference Engine Only)
   useEffect(() => {
-    if (!activeJob || ['completed', 'failed', 'cancelled'].includes(activeJob.status)) {
+    if (!activeJob || ['completed', 'failed', 'cancelled'].includes(activeJob.status) || settings.processing_engine === 'browser_webgpu') {
       return;
     }
 
@@ -179,7 +220,7 @@ export default function App() {
     }, 300);
 
     return () => clearInterval(interval);
-  }, [activeJob]);
+  }, [activeJob, settings.processing_engine]);
 
   // Video Playback Simulation in Editor
   useEffect(() => {
@@ -447,10 +488,11 @@ export default function App() {
       if (localFile && geom.rect) {
         setIsCleaningFrame(true);
         try {
+          const timeFraction = videoMetadata && videoMetadata.total_frames > 0 ? (frame_idx / videoMetadata.total_frames) : 0.5;
           const previewUrl = await browserLocalPreview(localFile, geom.rect, {
             reverse_alpha_gain: sett.reverse_alpha_gain,
             reverse_alpha_profile: sett.reverse_alpha_profile,
-          });
+          }, timeFraction);
           setCleanedFrameUrl(previewUrl);
         } catch (e) {
           console.warn('[App] Browser local preview error:', e);
@@ -909,7 +951,7 @@ export default function App() {
           /* =================================================================== */
           <div className="flex-1 flex flex-col items-center justify-center p-5 max-w-5xl mx-auto w-full overflow-y-auto">
             {/* COMPLETED STATE: PLAY CLEANED VIDEO & DOWNLOAD */}
-            {isJobCompleted && activeJob ? (
+            {(previewResultUrl || (isJobCompleted && activeJob)) ? (
               <div className="w-full bg-[#0e131f] border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col items-center gap-5">
                 <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
                   <CheckCircle2 size={16} />
@@ -919,7 +961,7 @@ export default function App() {
                 {/* Cleaned Video Player */}
                 <div className="w-full max-w-2xl aspect-video rounded-xl overflow-hidden bg-black border border-slate-800 shadow-xl">
                   <video
-                    src={`/api/job/${activeJob.job_id}/download`}
+                    src={previewResultUrl || `/api/job/${activeJob?.job_id}/download`}
                     controls
                     autoPlay
                     className="w-full h-full object-contain"
@@ -928,38 +970,68 @@ export default function App() {
 
                 {/* Job Execution Summary Badges */}
                 <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-                  {activeJob.audio_status && (
-                    <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-slate-300">
-                      <Volume2 size={12} className="text-blue-400" />
-                      <span>
-                        Audio: {activeJob.audio_status.action === 'COPIED'
-                          ? `Stream Copied (${(activeJob.audio_status.source_codec || 'AAC').toUpperCase()})`
-                          : activeJob.audio_status.action === 'TRANSCODED'
-                          ? `Transcoded to ${(activeJob.audio_status.output_codec || 'AAC').toUpperCase()}`
-                          : activeJob.audio_status.action}
+                  {previewResultUrl ? (
+                    <>
+                      <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-violet-300">
+                        <Zap size={12} className="text-violet-400" />
+                        <span>Browser WebGPU</span>
                       </span>
-                    </span>
-                  )}
-                  {activeJob.hdr_status && activeJob.hdr_status.is_hdr && (
-                    <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-amber-300">
-                      <Info size={12} className="text-amber-400" />
-                      <span>Color: SDR BT.709 Master</span>
-                    </span>
+                      <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-emerald-300">
+                        <ShieldCheck size={12} className="text-emerald-400" />
+                        <span>Processed locally on this device</span>
+                      </span>
+                      <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-slate-300">
+                        <ShieldCheck size={12} className="text-emerald-400" />
+                        <span>Video was not uploaded</span>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {activeJob?.audio_status && (
+                        <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-slate-300">
+                          <Volume2 size={12} className="text-blue-400" />
+                          <span>
+                            Audio: {activeJob.audio_status.action === 'COPIED'
+                              ? `Stream Copied (${(activeJob.audio_status.source_codec || 'AAC').toUpperCase()})`
+                              : activeJob.audio_status.action === 'TRANSCODED'
+                              ? `Transcoded to ${(activeJob.audio_status.output_codec || 'AAC').toUpperCase()}`
+                              : activeJob.audio_status.action}
+                          </span>
+                        </span>
+                      )}
+                      {activeJob?.hdr_status && activeJob.hdr_status.is_hdr && (
+                        <span className="font-mono bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/80 flex items-center gap-1.5 text-amber-300">
+                          <Info size={12} className="text-amber-400" />
+                          <span>Color: SDR BT.709 Master</span>
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2.5 w-full max-w-lg pt-2">
-                  <button
-                    onClick={handleDownload}
-                    className="flex-1 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
-                  >
-                    <Download size={17} />
-                    <span>Download Clean Video</span>
-                  </button>
+                  {previewResultUrl ? (
+                    <a
+                      href={previewResultUrl}
+                      download="watermark_removed_webgpu.mp4"
+                      className="flex-1 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer text-center"
+                    >
+                      <Download size={17} />
+                      <span>Download Clean Video</span>
+                    </a>
+                  ) : (
+                    <button
+                      onClick={handleDownload}
+                      className="flex-1 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
+                    >
+                      <Download size={17} />
+                      <span>Download Clean Video</span>
+                    </button>
+                  )}
 
                   <button
-                    onClick={() => setActiveJob(null)}
+                    onClick={() => { setActiveJob(null); setPreviewResultUrl(null); }}
                     className="py-3 px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
                   >
                     <Sliders size={14} />
@@ -1592,17 +1664,26 @@ export default function App() {
                 {/* WATERMARK STRENGTH / TUNING BAR */}
                 {removalMode === 'auto_gemini' ? (
                   <div className="flex flex-col gap-2">
-                    <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
-                      <div className="flex items-center gap-2">
-                        <Sparkles size={14} className="text-blue-400 shrink-0" />
-                        <span className="text-blue-300 font-medium">
-                          <strong className="text-white">Auto-Detection Active:</strong> Gemini / Veo watermark locked automatically.
+                    {geminiDetectInfo && (!geminiDetectInfo.detected || (geminiDetectInfo.confidence || 0) < 0.20) ? (
+                      <div className="px-3.5 py-2 bg-amber-950/30 border border-amber-800/40 rounded-xl flex items-center justify-between text-xs text-amber-200">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle size={14} className="text-amber-400 shrink-0" />
+                          <span className="font-medium">Watermark not confidently detected</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="px-3.5 py-2 bg-blue-950/20 border border-blue-800/30 rounded-xl flex items-center justify-between text-xs text-slate-300">
+                        <div className="flex items-center gap-2">
+                          <Sparkles size={14} className="text-blue-400 shrink-0" />
+                          <span className="text-blue-300 font-medium">
+                            <strong className="text-white">Auto-Detection Active:</strong> Gemini / Veo watermark locked automatically.
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg shrink-0">
+                          ✓ Ready for 1-Click Removal
                         </span>
                       </div>
-                      <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-lg shrink-0">
-                        ✓ Ready for 1-Click Removal
-                      </span>
-                    </div>
+                    )}
 
                     {/* Removal Strength / Alpha Tuning Slider */}
                     <div className="px-3.5 py-2.5 bg-[#080c14] border border-blue-900/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1711,14 +1792,14 @@ export default function App() {
                 >
                   {cleanedFrameUrl ? (
                     <ComparisonSlider
-                      originalSrc={frameSrc || ''}
+                      originalSrc={effectiveOriginalFrameUrl}
                       resultSrc={cleanedFrameUrl}
                       width={videoMetadata.width}
                       height={videoMetadata.height}
                     />
                   ) : (
                     <img
-                      src={frameSrc || ''}
+                      src={effectiveOriginalFrameUrl}
                       alt="Frame preview"
                       className="w-full h-full object-contain pointer-events-none"
                     />
