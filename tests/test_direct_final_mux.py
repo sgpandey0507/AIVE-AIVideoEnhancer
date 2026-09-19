@@ -6,9 +6,11 @@ video to FFmpeg while sourcing audio/metadata directly from the original input.
 """
 
 import asyncio
-import hashlib
 import json
+import os
+import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -108,6 +110,45 @@ def _assert_faststart(path: Path) -> None:
     mdat = data.find(b"mdat")
     assert moov >= 0 and mdat >= 0, "Expected QuickTime/ISO BMFF moov and mdat atoms"
     assert moov < mdat, "Expected +faststart to place moov before mdat"
+
+
+def _assert_macos_avfoundation_playable(path: Path) -> None:
+    """On macOS, require Apple's media framework (used by QuickTime) to accept the file."""
+    if sys.platform != "darwin":
+        return
+
+    swift = shutil.which("swift")
+    assert swift, "Swift toolchain is required for the macOS AVFoundation release gate"
+
+    script = r"""
+import AVFoundation
+import Foundation
+
+guard let path = ProcessInfo.processInfo.environment["MIDYIM_MEDIA_PATH"] else {
+    fatalError("MIDYIM_MEDIA_PATH missing")
+}
+let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+if !asset.isPlayable {
+    fatalError("AVFoundation reports asset is not playable")
+}
+if asset.tracks(withMediaType: .video).isEmpty {
+    fatalError("AVFoundation found no playable video track")
+}
+"""
+
+    env = os.environ.copy()
+    env["MIDYIM_MEDIA_PATH"] = str(path.resolve())
+    result = subprocess.run(
+        [swift, "-e", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, (
+        f"AVFoundation/QuickTime compatibility check failed for {path.name}: "
+        f"{result.stderr}"
+    )
 
 
 async def _run_job(source: Path, settings: ProcessingSettings, *, rect=None):
@@ -340,6 +381,7 @@ async def test_quicktime_codec_container_compatibility(
         assert video.get("codec_tag_string") in {"apch", "apcn", "apcs", "apco", "ap4h", "ap4x"}
 
     _assert_faststart(output)
+    _assert_macos_avfoundation_playable(output)
 
 
 @pytest.mark.anyio
