@@ -113,7 +113,12 @@ class QualityPresetEngine:
                 args.extend(["-profile:v", profile_num])
 
             # Pixel Format
-            args.extend(["-pix_fmt", enhancement_plan.pixel_format or "yuv420p"])
+            pixel_format = enhancement_plan.pixel_format or "yuv420p"
+            if "prores" in encoder and pixel_format not in ("yuv422p10le", "yuv444p10le"):
+                # ProRes has no 4:2:0 profile. Force a QuickTime-compatible
+                # 10-bit 4:2:2 delivery format rather than letting FFmpeg fail.
+                pixel_format = "yuv422p10le"
+            args.extend(["-pix_fmt", pixel_format])
 
             # Color Tags
             args.extend([
