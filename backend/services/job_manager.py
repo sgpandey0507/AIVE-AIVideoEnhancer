@@ -22,6 +22,7 @@ from backend.services.video_service import VideoService
 from backend.services.video_resolution_policy import VideoResolutionPolicy
 from backend.services.quality_presets import QualityPresetEngine
 from backend.services.audio_policy import AudioExportPolicy
+from backend.services.direct_mux import DirectFinalMux
 from backend.services.hdr_guard import HDRGuard
 from backend.services.frame_extractor import FrameExtractor
 from backend.services.mask_service import MaskService
@@ -500,16 +501,23 @@ class JobManager:
         geometry: MaskGeometry,
         settings: ProcessingSettings
     ):
+        """
+        Reverse-alpha streaming path with a single final FFmpeg mux.
+
+        Processed frames are piped into FFmpeg as input #0 while the original
+        media is opened as input #1 for audio, global metadata, and chapters.
+        There is no encoded temporary video and no second remux process.
+        """
         manifest = self.load_manifest(job_id)
         if not manifest:
             return
 
         start_time = time.time()
         input_path = Path(video_metadata.file_path)
-        job_dir = self.get_job_dir(job_id)
-        temp_video = job_dir / "temp_clean_video.mp4"
-        safe_stem = "".join(c for c in Path(video_metadata.filename).stem if c.isalnum() or c in (' ', '_', '-')).strip() or "video"
-        final_output = OUTPUT_DIR / f"clean_{safe_stem}_{job_id[:8]}.mp4"
+        safe_stem = "".join(
+            c for c in Path(video_metadata.filename).stem
+            if c.isalnum() or c in (" ", "_", "-")
+        ).strip() or "video"
 
         try:
             manifest.status = "inpainting"
@@ -518,7 +526,7 @@ class JobManager:
             self.save_manifest(manifest)
 
             # Inspect color characteristics and high-bit path
-            from backend.services.color_pipeline import ColorPipeline, HDRClassification
+            from backend.services.color_pipeline import ColorPipeline
             from backend.services.high_bit_frame_pipeline import HighBitDepthFramePipeline
 
             src_color = video_metadata.color
@@ -530,37 +538,86 @@ class JobManager:
                 pixel_format=video_metadata.pixel_format,
             )
 
-            # Route High-Bit Depth or SDR->HDR10 conversion through HighBitDepthFramePipeline
+            # Route High-Bit Depth or SDR->HDR10 conversion through HighBitDepthFramePipeline.
+            # That pipeline now performs its own direct final mux in the same encoder process.
             is_convert_hdr10 = (settings.dynamic_range_mode == "convert_hdr10")
             if is_convert_hdr10 or ColorPipeline.is_high_bit_path(color_info.classification):
-                logger.info(f"Routing job {job_id} through HighBitDepthFramePipeline (classification={color_info.classification}, dynamic_range_mode={settings.dynamic_range_mode})")
+                logger.info(
+                    "Routing job %s through HighBitDepthFramePipeline "
+                    "(classification=%s, dynamic_range_mode=%s)",
+                    job_id,
+                    color_info.classification,
+                    settings.dynamic_range_mode,
+                )
                 w, h = video_metadata.width, video_metadata.height
                 fps = video_metadata.fps or 30.0
 
-                # Resolve plan if missing
                 plan = manifest.enhancement_plan
                 if plan is None:
                     from backend.services.video_enhancement_policy import video_enhancement_policy
                     qa = manifest.quality_analysis or video_metadata.quality_analysis
                     if qa is not None:
                         plan = video_enhancement_policy.resolve_enhancement_plan(
-                            analysis=qa, settings=settings, media_analysis=video_metadata.media_analysis,
-                            source_width=w, source_height=h, source_fps=fps, audio_status=manifest.audio_status
+                            analysis=qa,
+                            settings=settings,
+                            media_analysis=video_metadata.media_analysis,
+                            source_width=w,
+                            source_height=h,
+                            source_fps=fps,
+                            audio_status=manifest.audio_status,
                         )
                         manifest.enhancement_plan = plan
 
-                rect = geometry.rect or RectSelection(x=0, y=0, width=100, height=100)
-                mask_roi = (int(rect.x), int(rect.y), int(rect.width), int(rect.height))
+                if geometry.rect:
+                    mask_roi = (
+                        int(geometry.rect.x),
+                        int(geometry.rect.y),
+                        int(geometry.rect.width),
+                        int(geometry.rect.height),
+                    )
+                else:
+                    mask_roi = (0, 0, 100, 100)
 
-                # Get alpha map & logo in float32
                 prof = settings.reverse_alpha_profile or "auto"
-                alpha_map = reverse_alpha_remover.get_alpha_map(mask_roi[2], mask_roi[3], profile=prof)
-                logo_template = np.ones((mask_roi[3], mask_roi[2]), dtype=np.float32)
+                alpha_map = reverse_alpha_remover.get_alpha_map(
+                    mask_roi[2], mask_roi[3], profile=prof
+                )
+                logo_template = np.ones(
+                    (mask_roi[3], mask_roi[2]), dtype=np.float32
+                )
 
-                encoder = plan.video_encoder if plan else ("hevc_videotoolbox" if is_convert_hdr10 else "libx265")
+                encoder = (
+                    plan.video_encoder
+                    if plan
+                    else ("hevc_videotoolbox" if is_convert_hdr10 else "libx265")
+                )
                 pix_fmt = plan.pixel_format if plan else "yuv420p10le"
-                target_res = (plan.target_width, plan.target_height) if plan else (w, h)
+                target_res = (
+                    (plan.target_width, plan.target_height) if plan else (w, h)
+                )
                 vf_chain = plan.full_vf_filter if plan else None
+
+                output_ext = DirectFinalMux.output_extension_for_encoder(encoder)
+                final_output = OUTPUT_DIR / (
+                    f"clean_{safe_stem}_{job_id[:8]}{output_ext}"
+                )
+                output_container = DirectFinalMux.output_container_for_path(final_output)
+                full_duration = (
+                    video_metadata.total_frames / fps
+                    if video_metadata.total_frames > 0 and fps > 0
+                    else video_metadata.duration
+                )
+                mux_plan = DirectFinalMux.build_output_plan(
+                    audio_streams=video_metadata.audio_streams,
+                    output_container=output_container,
+                    playback_target=settings.playback_target,
+                    preserve_audio=settings.preserve_audio,
+                    source_input_index=1,
+                    output_duration_sec=full_duration,
+                    map_chapters=True,
+                )
+                manifest.audio_status = mux_plan.audio_status
+                self.save_manifest(manifest)
 
                 def _prog(curr, tot):
                     elapsed = time.time() - start_time
@@ -575,64 +632,65 @@ class JobManager:
                     manifest.progress.eta_sec = round(eta, 1)
                     manifest.progress.fps_speed = round(fps_speed, 1)
                     manifest.progress.frames_reverse_alpha = curr
-                    manifest.progress.message = f"Removing watermark ({color_info.classification}): {curr}/{tot} frames ({int(fps_speed)} FPS)"
+                    manifest.progress.message = (
+                        f"Removing watermark ({color_info.classification}): "
+                        f"{curr}/{tot} frames ({int(fps_speed)} FPS)"
+                    )
                     self.save_manifest(manifest)
 
-                preset_val = plan.encoder_preset if plan else ("fast" if target_res[0] >= 2560 else "medium")
+                preset_val = (
+                    plan.encoder_preset
+                    if plan
+                    else ("fast" if target_res[0] >= 2560 else "medium")
+                )
                 crf_val = plan.crf if plan else 18
 
-                await asyncio.to_thread(
-                    HighBitDepthFramePipeline.process_high_bit_video_stream,
-                    input_path=input_path,
-                    output_path=temp_video,
-                    mask_roi=mask_roi,
-                    alpha_map=alpha_map,
-                    logo_template=logo_template,
-                    color_info=color_info,
-                    video_encoder=encoder,
-                    pixel_format=pix_fmt,
-                    target_resolution=target_res,
-                    filter_chain_str=vf_chain,
-                    alpha_gain=settings.reverse_alpha_gain or 1.0,
-                    encoder_preset=preset_val,
-                    crf=crf_val,
-                    dynamic_range_mode=settings.dynamic_range_mode,
-                    hdr_style=settings.hdr_style,
-                    hdr_peak=settings.hdr_peak,
-                    progress_callback=_prog,
-                    cancel_event=self.cancel_events.get(job_id),
-                )
-
-                # Remux audio
-                first_audio = video_metadata.audio_streams[0] if video_metadata.audio_streams else None
-                if first_audio:
-                    audio_pol = AudioExportPolicy.resolve_audio_export_policy(
-                        input_audio_codec=first_audio.codec_name,
-                        output_container="mp4",
-                        channels=first_audio.channels if first_audio.channels else 2,
-                        sample_rate=first_audio.sample_rate if first_audio.sample_rate else 48000
+                try:
+                    await asyncio.to_thread(
+                        HighBitDepthFramePipeline.process_high_bit_video_stream,
+                        input_path=input_path,
+                        output_path=final_output,
+                        mask_roi=mask_roi,
+                        alpha_map=alpha_map,
+                        logo_template=logo_template,
+                        color_info=color_info,
+                        video_encoder=encoder,
+                        pixel_format=pix_fmt,
+                        target_resolution=target_res,
+                        filter_chain_str=vf_chain,
+                        alpha_gain=settings.reverse_alpha_gain or 1.0,
+                        encoder_preset=preset_val,
+                        crf=crf_val,
+                        dynamic_range_mode=settings.dynamic_range_mode,
+                        hdr_style=settings.hdr_style,
+                        hdr_peak=settings.hdr_peak,
+                        progress_callback=_prog,
+                        cancel_event=self.cancel_events.get(job_id),
+                        audio_streams=video_metadata.audio_streams,
+                        preserve_audio=settings.preserve_audio,
+                        playback_target=settings.playback_target,
+                        source_start_seconds=0.0,
+                        output_duration_sec=full_duration,
+                        map_chapters=True,
                     )
-                    remux_cmd = [
-                        FFMPEG_PATH, "-y",
-                        "-i", str(temp_video),
-                        "-i", str(input_path),
-                        "-map", "0:v:0",
-                        "-map", "1:a:0?",
-                        "-c:v", "copy",
-                    ]
-                    if encoder in ("libx265", "hevc_videotoolbox"):
-                        remux_cmd.extend(["-tag:v", "hvc1"])
-                    remux_cmd.extend(audio_pol.ffmpeg_args)
-                    remux_cmd.extend(["-avoid_negative_ts", "make_zero", "-shortest", str(final_output)])
-                    await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                else:
-                    if temp_video.exists():
-                        shutil.move(str(temp_video), str(final_output))
+                except RuntimeError as exc:
+                    if self.cancel_events[job_id].is_set() and "cancel" in str(exc).lower():
+                        final_output.unlink(missing_ok=True)
+                        manifest.status = "cancelled"
+                        manifest.progress.stage = "cancelled"
+                        manifest.progress.message = "Job cancelled."
+                        self.save_manifest(manifest)
+                        return
+                    raise
+
+                ExportService.validate_export_output(final_output, video_metadata)
 
                 manifest.status = "completed"
                 manifest.progress.stage = "completed"
                 manifest.progress.percentage = 100
-                manifest.progress.message = f"Watermark removed cleanly ({color_info.classification} 16-bit pipeline)!"
+                manifest.progress.message = (
+                    f"Watermark removed cleanly ({color_info.classification} 16-bit pipeline)!"
+                )
                 manifest.output_path = str(final_output)
                 self.save_manifest(manifest)
                 return
@@ -644,10 +702,17 @@ class JobManager:
             w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or video_metadata.width
             h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or video_metadata.height
             fps = float(cap.get(cv2.CAP_PROP_FPS)) or video_metadata.fps or 30.0
-            total_video_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or video_metadata.total_frames
+            total_video_frames = (
+                int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                or video_metadata.total_frames
+            )
 
             start_f = settings.start_frame
-            end_f = settings.end_frame if settings.end_frame is not None else (total_video_frames - 1)
+            end_f = (
+                settings.end_frame
+                if settings.end_frame is not None
+                else (total_video_frames - 1)
+            )
             target_frames = max(1, end_f - start_f + 1)
             manifest.progress.total_frames = target_frames
 
@@ -665,12 +730,18 @@ class JobManager:
                             height=h,
                             fps=fps,
                             total_frames=total_video_frames,
-                            bitrate=video_metadata.size_bytes * 8 // max(1, int(video_metadata.duration)) if video_metadata.duration else None,
+                            bitrate=(
+                                video_metadata.size_bytes * 8
+                                // max(1, int(video_metadata.duration))
+                                if video_metadata.duration else None
+                            ),
                             codec_name=video_metadata.codec,
-                            sample_count=12
+                            sample_count=12,
                         )
-                    except Exception as e:
-                        logger.warning(f"Could not analyze video in stream job: {e}")
+                    except Exception as exc:
+                        logger.warning(
+                            "Could not analyze video in stream job: %s", exc
+                        )
                         qa = None
 
                 if qa is not None:
@@ -681,7 +752,7 @@ class JobManager:
                         source_width=w,
                         source_height=h,
                         source_fps=fps,
-                        audio_status=manifest.audio_status
+                        audio_status=manifest.audio_status,
                     )
                     manifest.enhancement_plan = plan
                     manifest.quality_analysis = qa
@@ -697,21 +768,22 @@ class JobManager:
                     fps=fps,
                 )
             else:
-                # Calculate target resolution and scaling filters fallback
                 target_w, target_h = VideoResolutionPolicy.calculate_target_dimensions(
-                    w, h,
+                    w,
+                    h,
                     target_preset=settings.export_resolution,
                     custom_width=settings.export_width,
-                    custom_height=settings.export_height
+                    custom_height=settings.export_height,
                 )
 
                 vf_chain = VideoResolutionPolicy.build_video_filter_chain(
-                    w, h,
+                    w,
+                    h,
                     target_width=target_w,
                     target_height=target_h,
                     scaler=settings.export_scaler or "lanczos",
                     sharpen=settings.export_sharpen,
-                    sharpen_strength=settings.sharpen_strength or 0.25
+                    sharpen_strength=settings.sharpen_strength or 0.25,
                 )
 
                 encoder_args, resolved_codec = QualityPresetEngine.get_encoder_args(
@@ -721,9 +793,8 @@ class JobManager:
                     height=target_h,
                     fps=fps,
                     crf_override=settings.export_crf,
-                    color_metadata=video_metadata.color
+                    color_metadata=video_metadata.color,
                 )
-
 
             # Determine watermark position
             pos = None
@@ -734,10 +805,37 @@ class JobManager:
                     "width": int(geometry.rect.width),
                     "height": int(geometry.rect.height),
                     "alpha_gain": settings.reverse_alpha_gain,
-                    "profile": getattr(settings, "reverse_alpha_profile", "auto") or "auto"
+                    "profile": (
+                        getattr(settings, "reverse_alpha_profile", "auto")
+                        or "auto"
+                    ),
                 }
 
-            # Spawn hardware accelerated FFmpeg encoder pipe
+            # Direct final mux: raw processed video is input #0 and original
+            # source media is input #1 for audio + metadata. No temp video.
+            output_ext = DirectFinalMux.output_extension_for_encoder(resolved_codec)
+            final_output = OUTPUT_DIR / (
+                f"clean_{safe_stem}_{job_id[:8]}{output_ext}"
+            )
+            output_container = DirectFinalMux.output_container_for_path(final_output)
+            start_seconds = (start_f / fps) if start_f > 0 and fps > 0 else 0.0
+            output_duration = target_frames / fps if fps > 0 else None
+            full_range = (
+                start_f == 0
+                and (settings.end_frame is None or end_f >= total_video_frames - 1)
+            )
+            mux_plan = DirectFinalMux.build_output_plan(
+                audio_streams=video_metadata.audio_streams,
+                output_container=output_container,
+                playback_target=settings.playback_target,
+                preserve_audio=settings.preserve_audio,
+                source_input_index=1,
+                output_duration_sec=output_duration,
+                map_chapters=full_range,
+            )
+            manifest.audio_status = mux_plan.audio_status
+            self.save_manifest(manifest)
+
             ffmpeg_cmd = [
                 FFMPEG_PATH,
                 "-y",
@@ -746,180 +844,178 @@ class JobManager:
                 "-s", f"{w}x{h}",
                 "-pix_fmt", "bgr24",
                 "-r", str(fps),
-                "-i", "-",
+                "-i", "pipe:0",
             ]
+            ffmpeg_cmd.extend(
+                DirectFinalMux.build_source_input_args(
+                    input_path, start_seconds=start_seconds
+                )
+            )
             if vf_chain:
                 ffmpeg_cmd.extend(["-vf", vf_chain])
 
             ffmpeg_cmd.extend(encoder_args)
-            ffmpeg_cmd.append(str(temp_video))
+            ffmpeg_cmd.extend(mux_plan.ffmpeg_args)
+            ffmpeg_cmd.append(str(final_output))
 
-            logger.info(f"Streaming reverse alpha into: {' '.join(ffmpeg_cmd)}")
-            proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            logger.info(
+                "Streaming reverse alpha directly into final mux: %s",
+                " ".join(ffmpeg_cmd),
+            )
+
+            import tempfile
 
             frame_idx = 0
             processed_count = 0
             prev_gray_small = None
             prev_cleaned_roi = None
+            cancelled = False
 
-            try:
-                while cap.isOpened():
-                    ret, frame = cap.read()
-                    if not ret or frame is None:
-                        break
+            with tempfile.TemporaryFile() as ffmpeg_err:
+                proc = subprocess.Popen(
+                    ffmpeg_cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=ffmpeg_err,
+                )
 
-                    if frame_idx < start_f:
+                try:
+                    while cap.isOpened():
+                        ret, frame = cap.read()
+                        if not ret or frame is None:
+                            break
+
+                        if frame_idx < start_f:
+                            frame_idx += 1
+                            continue
+                        if frame_idx > end_f:
+                            break
+
+                        await self.pause_events[job_id].wait()
+                        if self.cancel_events[job_id].is_set():
+                            cancelled = True
+                            proc.kill()
+                            break
+
+                        gray_small = cv2.resize(
+                            cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),
+                            (64, 36),
+                        )
+                        is_cut = False
+                        if prev_gray_small is not None:
+                            diff = np.mean(
+                                np.abs(
+                                    gray_small.astype(np.float32)
+                                    - prev_gray_small.astype(np.float32)
+                                )
+                            )
+                            if diff > 35.0:
+                                is_cut = True
+                                prev_cleaned_roi = None
+                        prev_gray_small = gray_small
+
+                        cleaned, pos = reverse_alpha_remover.remove_watermark_from_frame(
+                            frame=frame,
+                            position=pos,
+                            alpha_gain=settings.reverse_alpha_gain,
+                        )
+
+                        if not is_cut and prev_cleaned_roi is not None and pos:
+                            rx, ry = pos["x"], pos["y"]
+                            rw, rh = pos["width"], pos["height"]
+                            if (
+                                rx + rw <= w
+                                and ry + rh <= h
+                                and prev_cleaned_roi.shape == (rh, rw, 3)
+                            ):
+                                smoothed_roi = cv2.addWeighted(
+                                    cleaned[ry:ry+rh, rx:rx+rw],
+                                    0.95,
+                                    prev_cleaned_roi,
+                                    0.05,
+                                    0,
+                                )
+                                cleaned[ry:ry+rh, rx:rx+rw] = smoothed_roi
+
+                        if pos:
+                            rx, ry = pos["x"], pos["y"]
+                            rw, rh = pos["width"], pos["height"]
+                            if rx + rw <= w and ry + rh <= h:
+                                prev_cleaned_roi = cleaned[
+                                    ry:ry+rh, rx:rx+rw
+                                ].copy()
+
+                        if proc.stdin is None:
+                            raise RuntimeError("FFmpeg direct mux stdin is unavailable.")
+                        proc.stdin.write(cleaned.tobytes())
+
+                        processed_count += 1
                         frame_idx += 1
-                        continue
-                    if frame_idx > end_f:
-                        break
+                        manifest.completed_frames.append(frame_idx)
+                        manifest.progress.frames_reverse_alpha += 1
 
-                    # Check pause & cancellation
-                    await self.pause_events[job_id].wait()
-                    if self.cancel_events[job_id].is_set():
-                        proc.kill()
-                        manifest.status = "cancelled"
-                        manifest.progress.stage = "cancelled"
-                        manifest.progress.message = "Job cancelled."
-                        self.save_manifest(manifest)
-                        return
+                        if (
+                            processed_count % 4 == 0
+                            or processed_count == target_frames
+                        ):
+                            elapsed = time.time() - start_time
+                            pct = min(
+                                99.0,
+                                (processed_count / target_frames) * 100.0,
+                            )
+                            fps_speed = (
+                                processed_count / elapsed
+                                if elapsed > 0 else 1.0
+                            )
+                            eta = (
+                                (target_frames - processed_count) / fps_speed
+                                if fps_speed > 0 else 0.0
+                            )
 
-                    # Fast scene cut detection for motion-gated temporal stabilization
-                    gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
-                    is_cut = False
-                    if prev_gray_small is not None:
-                        diff = np.mean(np.abs(gray_small.astype(np.float32) - prev_gray_small.astype(np.float32)))
-                        if diff > 35.0:
-                            is_cut = True
-                            prev_cleaned_roi = None
-                    prev_gray_small = gray_small
+                            manifest.progress.current_frame = processed_count
+                            manifest.progress.percentage = round(pct, 1)
+                            manifest.progress.elapsed_sec = round(elapsed, 1)
+                            manifest.progress.eta_sec = round(eta, 1)
+                            manifest.progress.fps_speed = round(fps_speed, 1)
+                            manifest.progress.message = (
+                                f"Removing watermark: {processed_count}/"
+                                f"{target_frames} frames ({int(fps_speed)} FPS)"
+                            )
+                            self.save_manifest(manifest)
+                            await asyncio.sleep(0)
 
-                    # Fast vectorized Reverse Alpha removal
-                    cleaned, pos = reverse_alpha_remover.remove_watermark_from_frame(
-                        frame=frame,
-                        position=pos,
-                        alpha_gain=settings.reverse_alpha_gain
+                finally:
+                    cap.release()
+                    if proc.stdin:
+                        try:
+                            proc.stdin.close()
+                        except (BrokenPipeError, OSError):
+                            pass
+                    proc.wait()
+
+                if cancelled:
+                    final_output.unlink(missing_ok=True)
+                    manifest.status = "cancelled"
+                    manifest.progress.stage = "cancelled"
+                    manifest.progress.message = "Job cancelled."
+                    self.save_manifest(manifest)
+                    return
+
+                if proc.returncode != 0:
+                    ffmpeg_err.seek(0)
+                    err = ffmpeg_err.read().decode(errors="ignore")
+                    final_output.unlink(missing_ok=True)
+                    raise RuntimeError(
+                        f"FFmpeg direct final mux failed "
+                        f"(code {proc.returncode}): {err}"
                     )
 
-                    # Motion-gated temporal stabilization across consecutive frames
-                    if not is_cut and prev_cleaned_roi is not None and pos:
-                        rx, ry, rw, rh = pos["x"], pos["y"], pos["width"], pos["height"]
-                        if rx + rw <= w and ry + rh <= h and prev_cleaned_roi.shape == (rh, rw, 3):
-                            # Subtle 5% blend inside watermark ROI eliminates codec noise
-                            smoothed_roi = cv2.addWeighted(cleaned[ry:ry+rh, rx:rx+rw], 0.95, prev_cleaned_roi, 0.05, 0)
-                            cleaned[ry:ry+rh, rx:rx+rw] = smoothed_roi
-
-                    if pos:
-                        rx, ry, rw, rh = pos["x"], pos["y"], pos["width"], pos["height"]
-                        if rx + rw <= w and ry + rh <= h:
-                            prev_cleaned_roi = cleaned[ry:ry+rh, rx:rx+rw].copy()
-
-                    proc.stdin.write(cleaned.tobytes())
-
-                    processed_count += 1
-                    frame_idx += 1
-                    manifest.completed_frames.append(frame_idx)
-                    manifest.progress.frames_reverse_alpha += 1
-
-                    # Yield to event loop and update progress every 4 frames (every ~30ms)
-                    if processed_count % 4 == 0 or processed_count == target_frames:
-                        elapsed = time.time() - start_time
-                        pct = min(99.0, (processed_count / target_frames) * 100.0)
-                        fps_speed = processed_count / elapsed if elapsed > 0 else 1.0
-                        eta = (target_frames - processed_count) / fps_speed if fps_speed > 0 else 0.0
-
-                        manifest.progress.current_frame = processed_count
-                        manifest.progress.percentage = round(pct, 1)
-                        manifest.progress.elapsed_sec = round(elapsed, 1)
-                        manifest.progress.eta_sec = round(eta, 1)
-                        manifest.progress.fps_speed = round(fps_speed, 1)
-                        manifest.progress.message = f"Removing watermark: {processed_count}/{target_frames} frames ({int(fps_speed)} FPS)"
-                        self.save_manifest(manifest)
-                        await asyncio.sleep(0)
-
-            finally:
-                cap.release()
-                if proc.stdin:
-                    proc.stdin.close()
-                proc.wait()
-
-            # Stage: Audio Remuxing / Transcoding
-            has_audio = len(video_metadata.audio_streams) > 0
-            if has_audio:
-                first_audio = video_metadata.audio_streams[0]
-                audio_pol = AudioExportPolicy.resolve_audio_export_policy(
-                    input_audio_codec=first_audio.codec_name,
-                    output_container="mp4",
-                    channels=first_audio.channels if first_audio.channels else 2,
-                    sample_rate=first_audio.sample_rate if first_audio.sample_rate else 48000
-                )
-                manifest.audio_status = AudioExecutionStatus(
-                    action=audio_pol.mode,
-                    source_codec=audio_pol.source_codec,
-                    output_codec=audio_pol.target_codec,
-                    lossless_copy=audio_pol.preserves_original_audio,
-                    reason=audio_pol.reason
-                )
-                manifest.status = "encoding"
-                manifest.progress.stage = "encoding"
-                if audio_pol.mode == "COPIED":
-                    manifest.progress.message = f"Remuxing original audio stream ({audio_pol.source_codec.upper()} Direct Stream Copy)..."
-                else:
-                    manifest.progress.message = f"Encoding compatible audio stream ({audio_pol.target_codec.upper()} {audio_pol.target_bitrate})..."
-                self.save_manifest(manifest)
-
-                remux_cmd = [
-                    FFMPEG_PATH, "-y",
-                    "-i", str(temp_video),
-                    "-i", str(input_path),
-                    "-map", "0:v:0",
-                    "-map", "1:a:0?",
-                    "-c:v", "copy",
-                ]
-                remux_cmd.extend(audio_pol.ffmpeg_args)
-                remux_cmd.extend([
-                    "-avoid_negative_ts", "make_zero",
-                    "-shortest",
-                    str(final_output)
-                ])
-
-                res = await asyncio.to_thread(subprocess.run, remux_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if not final_output.exists() or final_output.stat().st_size < 100:
-                    # Fallback if primary copy command failed
-                    remux_fallback = [
-                        FFMPEG_PATH, "-y",
-                        "-i", str(temp_video),
-                        "-i", str(input_path),
-                        "-map", "0:v:0",
-                        "-map", "1:a:0?",
-                        "-c:v", "copy",
-                        "-c:a", "aac",
-                        "-b:a", "192k",
-                        "-avoid_negative_ts", "make_zero",
-                        "-shortest",
-                        str(final_output)
-                    ]
-                    await asyncio.to_thread(subprocess.run, remux_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    manifest.audio_status.action = "TRANSCODED"
-                    manifest.audio_status.output_codec = "aac"
-                    manifest.audio_status.lossless_copy = False
-                    manifest.audio_status.reason = "Fallback transcode to AAC due to container muxing constraint."
-            else:
-                manifest.audio_status = AudioExecutionStatus(
-                    action="NO_AUDIO",
-                    source_codec=None,
-                    output_codec=None,
-                    lossless_copy=False,
-                    reason="No audio stream present in source media."
-                )
-                manifest.status = "encoding"
-                manifest.progress.stage = "encoding"
-                manifest.progress.message = "Finalizing video export (no audio)..."
-                self.save_manifest(manifest)
-                shutil.copy(str(temp_video), str(final_output))
-
             if not final_output.exists() or final_output.stat().st_size < 100:
-                shutil.copy(str(temp_video), str(final_output))
+                raise RuntimeError(
+                    "Direct final mux failed: output file was not created."
+                )
+
+            ExportService.validate_export_output(final_output, video_metadata)
 
             manifest.status = "completed"
             manifest.progress.stage = "completed"
