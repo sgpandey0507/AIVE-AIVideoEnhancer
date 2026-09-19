@@ -97,7 +97,8 @@ class JobManager:
             input_audio_codec=first_audio.codec_name if first_audio else None,
             output_container="mp4",
             channels=first_audio.channels if (first_audio and first_audio.channels) else 2,
-            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000
+            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000,
+            playback_target=settings.playback_target,
         )
         audio_status = AudioExecutionStatus(
             action=audio_pol.mode,
@@ -419,7 +420,8 @@ class JobManager:
             input_audio_codec=first_audio.codec_name if first_audio else None,
             output_container="mp4",
             channels=first_audio.channels if (first_audio and first_audio.channels) else 2,
-            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000
+            sample_rate=first_audio.sample_rate if (first_audio and first_audio.sample_rate) else 48000,
+            playback_target=settings.playback_target,
         )
         audio_status = AudioExecutionStatus(
             action=audio_pol.mode,
