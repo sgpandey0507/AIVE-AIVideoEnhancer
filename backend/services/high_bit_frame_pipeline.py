@@ -243,6 +243,9 @@ class HighBitDepthFramePipeline:
 
         target_w, target_h = target_resolution or (src_w, src_h)
 
+        if "prores" in video_encoder.lower() and pixel_format not in ("yuv422p10le", "yuv444p10le"):
+            pixel_format = "yuv422p10le"
+
         is_convert_hdr10 = (dynamic_range_mode == "convert_hdr10")
         tone_mapper = SDRToHDRToneMapper() if is_convert_hdr10 else None
         scene_cuts = set(scene_cut_indices or [])
