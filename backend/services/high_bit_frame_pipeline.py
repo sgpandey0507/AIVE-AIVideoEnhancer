@@ -25,6 +25,7 @@ from pathlib import Path
 from backend.config import FFMPEG_PATH
 from backend.services.color_pipeline import ColorPipeline, ColorCharacteristics, HDRClassification
 from backend.services.ffmpeg_capabilities import FFmpegCapabilities
+from backend.services.direct_mux import DirectFinalMux
 
 logger = logging.getLogger("high_bit_frame_pipeline")
 
@@ -218,12 +219,19 @@ class HighBitDepthFramePipeline:
         hdr_peak: int = 600,
         scene_cut_indices: Optional[List[int]] = None,
         progress_callback: Optional[Any] = None,
-        cancel_event: Optional[Any] = None
+        cancel_event: Optional[Any] = None,
+        audio_streams: Optional[List[Any]] = None,
+        preserve_audio: bool = True,
+        playback_target: str = "maximum_compatibility",
+        source_start_seconds: float = 0.0,
+        output_duration_sec: Optional[float] = None,
+        map_chapters: bool = True,
     ) -> Path:
         """
         Executes end-to-end native high-bit depth streaming pipeline.
-        INPUT -> FFmpeg rgb48le Pipe -> 16-bit Reverse Alpha -> Optional SDR->HDR10 -> FFmpeg High-Bit Encode -> OUTPUT.
-        ONE FINAL LOSS-FREE ENCODE. NO INTERMEDIATE LOSSY HDR FILES.
+        INPUT -> FFmpeg rgb48le Pipe -> 16-bit Reverse Alpha -> Optional SDR->HDR10
+        -> FFmpeg High-Bit Encode + source audio/metadata direct final mux -> OUTPUT.
+        ONE FINAL VIDEO ENCODE. NO INTERMEDIATE ENCODED VIDEO / REMUX PASS.
         """
         import tempfile
         from backend.services.color_pipeline import SDRToHDRToneMapper
@@ -280,6 +288,12 @@ class HighBitDepthFramePipeline:
             "-r", str(fps),
             "-i", "pipe:0",
         ]
+        cmd_encode.extend(
+            DirectFinalMux.build_source_input_args(
+                input_path,
+                start_seconds=source_start_seconds,
+            )
+        )
 
         if vf_graph:
             cmd_encode.extend(["-vf", vf_graph])
@@ -322,7 +336,20 @@ class HighBitDepthFramePipeline:
             if x265_hdr and video_encoder == "libx265":
                 cmd_encode.extend(x265_hdr)
 
-        cmd_encode.extend(["-an", str(output_path)])
+        if output_duration_sec is None and fps > 0 and total_frames > 0:
+            output_duration_sec = total_frames / fps
+
+        mux_plan = DirectFinalMux.build_output_plan(
+            audio_streams=audio_streams or meta.audio_streams,
+            output_container=DirectFinalMux.output_container_for_path(output_path),
+            playback_target=playback_target,
+            preserve_audio=preserve_audio,
+            source_input_index=1,
+            output_duration_sec=output_duration_sec,
+            map_chapters=map_chapters,
+        )
+        cmd_encode.extend(mux_plan.ffmpeg_args)
+        cmd_encode.append(str(output_path))
 
         # Launch decode & encode processes using TemporaryFiles for stderr to eliminate OS pipe buffer deadlocks
         with tempfile.TemporaryFile() as decode_err_file, tempfile.TemporaryFile() as encode_err_file:
@@ -331,13 +358,15 @@ class HighBitDepthFramePipeline:
 
             frame_bytes = src_w * src_h * 3 * 2  # 16-bit RGB = 6 bytes per pixel
             frame_idx = 0
+            cancelled = False
 
             try:
                 while True:
                     if cancel_event and cancel_event.is_set():
+                        cancelled = True
                         proc_decode.kill()
                         proc_encode.kill()
-                        raise RuntimeError("Job cancelled by user.")
+                        break
 
                     raw_data = proc_decode.stdout.read(frame_bytes)
                     if not raw_data or len(raw_data) < frame_bytes:
@@ -391,6 +420,10 @@ class HighBitDepthFramePipeline:
                         pass
                 proc_decode.wait()
                 proc_encode.wait()
+
+            if cancelled:
+                output_path.unlink(missing_ok=True)
+                raise RuntimeError("Job cancelled by user.")
 
             if proc_encode.returncode != 0:
                 encode_err_file.seek(0)
