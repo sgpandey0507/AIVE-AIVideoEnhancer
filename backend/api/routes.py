@@ -334,11 +334,17 @@ async def download_job_output(job_id: str):
         if matches:
             orig_stem = matches[0].stem
 
-    download_filename = f"clean_{orig_stem}.mp4"
+    suffix = p.suffix.lower() if p.suffix else ".mp4"
+    download_filename = f"clean_{orig_stem}{suffix}"
+    media_type = (
+        "video/quicktime" if suffix == ".mov"
+        else "video/webm" if suffix == ".webm"
+        else "video/mp4"
+    )
 
     return FileResponse(
         p,
-        media_type="video/mp4",
+        media_type=media_type,
         filename=download_filename
     )
 
