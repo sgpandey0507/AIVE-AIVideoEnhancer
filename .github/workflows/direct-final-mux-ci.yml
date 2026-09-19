@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - feat/direct-final-mux-pipeline
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
