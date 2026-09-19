@@ -40,3 +40,29 @@ jobs:
 
       - name: Existing test suite
         run: ./venv/bin/pytest tests -q --ignore=tests/test_direct_final_mux.py
+
+  quicktime:
+    runs-on: macos-14
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv venv
+          ./venv/bin/python -m pip install --upgrade pip
+          ./venv/bin/pip install -r requirements.txt
+
+      - name: QuickTime / AVFoundation compatibility
+        run: ./venv/bin/pytest tests/test_direct_final_mux.py -q -k quicktime_codec_container_compatibility
