@@ -1,0 +1,38 @@
+name: Direct Final Mux CI
+
+on:
+  push:
+    branches:
+      - feat/direct-final-mux-pipeline
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Direct final mux release gates
+        run: pytest tests/test_direct_final_mux.py -q
+
+      - name: Existing test suite
+        run: pytest tests -q --ignore=tests/test_direct_final_mux.py
