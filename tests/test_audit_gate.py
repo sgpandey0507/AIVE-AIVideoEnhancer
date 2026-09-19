@@ -470,21 +470,20 @@ def test_cli_commands():
 
 def test_one_encode_pipeline_trace():
     """
-    Verify that only a SINGLE video encoder invocation is used during export.
-    Proves that intermediate stages are raw frame pipes / buffers, not re-compressed video files.
+    Verify the reverse-alpha path performs one video encode directly into the
+    final container with source audio/metadata attached in that same process.
     """
-    # Trace job_manager._run_reverse_alpha_stream_job
-    # Stage 1: stream cv2 raw BGR bytes -> ffmpeg rawvideo pipe -> temp_video
-    # Stage 2: ffmpeg -i temp_video -i input_path -c:v copy -c:a copy -> final_output
-    # Video stream in Stage 2 is stream copied (-c:v copy), so only 1 lossy encode occurred in Stage 1!
     import inspect
     from backend.services.job_manager import JobManager
+
     src = inspect.getsource(JobManager._run_reverse_alpha_stream_job)
-    assert '"-c:v", "copy"' in src
     assert "rawvideo" in src
-    print("\n[ONE-ENCODE ARCHITECTURE PROVEN]")
-    print("Stage 1: Raw vectorized BGR frames -> FFmpeg hardware encoder pipe")
-    print("Stage 2: Audio stream copy with -c:v copy (0 additional video re-encodes)")
+    assert "DirectFinalMux.build_source_input_args" in src
+    assert "DirectFinalMux.build_output_plan" in src
+    assert "temp_clean_video.mp4" not in src
+    assert "remux_cmd" not in src
+    print("\n[DIRECT FINAL MUX ARCHITECTURE PROVEN]")
+    print("Processed raw frames + original audio/metadata -> one final FFmpeg encode/mux")
 
 
 @pytest.mark.anyio
