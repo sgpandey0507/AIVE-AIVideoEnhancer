@@ -74,23 +74,32 @@ def _packet_start(path: Path, selector: str) -> float:
     raise AssertionError(f"No packet timestamp found for {selector} in {path}")
 
 
-def _aac_payload_sha256(path: Path, audio_index: int = 0) -> str:
-    """Hash AAC elementary-stream payload after remuxing the selected track to ADTS."""
+def _audio_packet_hashes(path: Path, audio_index: int = 0) -> list[str]:
+    """
+    Return SHA-256 hashes of encoded audio packet payloads.
+
+    Container remuxing can change AAC extradata / ADTS framing without
+    re-encoding. Packet data hashes prove the elementary AAC payload itself
+    was stream-copied. The final packet may be duration-trimmed by the output
+    time bound, so callers compare the copied prefix.
+    """
     res = subprocess.run(
         [
-            FFMPEG_PATH,
+            FFPROBE_PATH,
             "-v", "error",
-            "-i", str(path),
-            "-map", f"0:a:{audio_index}",
-            "-c:a", "copy",
-            "-f", "adts",
-            "pipe:1",
+            "-select_streams", f"a:{audio_index}",
+            "-show_packets",
+            "-show_data_hash", "sha256",
+            "-of", "json",
+            str(path),
         ],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        text=True,
     )
-    return hashlib.sha256(res.stdout).hexdigest()
+    packets = json.loads(res.stdout).get("packets", [])
+    return [p["data_hash"] for p in packets if p.get("data_hash")]
 
 
 def _assert_faststart(path: Path) -> None:
@@ -187,7 +196,7 @@ async def test_multi_audio_aac_copy_opus_transcode_metadata_and_no_temp_remux(tm
         str(source),
     ])
 
-    source_aac_hash = _aac_payload_sha256(source, 0)
+    source_aac_hashes = _audio_packet_hashes(source, 0)
     mgr, _, manifest = await _run_job(source, _basic_settings("h264"))
 
     assert manifest is not None
@@ -205,8 +214,13 @@ async def test_multi_audio_aac_copy_opus_transcode_metadata_and_no_temp_remux(tm
     assert len(audio) == 2
     assert [s["codec_name"] for s in audio] == ["aac", "aac"]
 
-    # First AAC track was copied, not encoded again.
-    assert _aac_payload_sha256(output, 0) == source_aac_hash
+    # First AAC track was copied, not encoded again. MP4 muxing may trim one
+    # priming/tail packet at the duration boundary, but every retained encoded
+    # packet must be byte-identical to the source AAC payload.
+    output_aac_hashes = _audio_packet_hashes(output, 0)
+    assert output_aac_hashes
+    assert len(output_aac_hashes) >= len(source_aac_hashes) - 2
+    assert output_aac_hashes == source_aac_hashes[:len(output_aac_hashes)]
 
     assert probe["format"].get("tags", {}).get("title") == "DirectMuxFixture"
     assert _stream(output, "video")["codec_tag_string"] == "avc1"
@@ -284,11 +298,11 @@ async def test_true_vfr_nonzero_timestamps_remain_av_aligned(tmp_path):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "codec,required_encoder,expected_codec,expected_tag,expected_suffix",
+    "codec,required_encoder,expected_codec,expected_tag,expected_suffix,playback_target",
     [
-        ("h264", "libx264", "h264", "avc1", ".mp4"),
-        ("hevc", "libx265", "hevc", "hvc1", ".mp4"),
-        ("prores", "prores_ks", "prores", None, ".mov"),
+        ("h264", "libx264", "h264", "avc1", ".mp4", "maximum_compatibility"),
+        ("hevc", "libx265", "hevc", "hvc1", ".mp4", "modern_4k_tv"),
+        ("prores", "prores_ks", "prores", None, ".mov", "editing_archive"),
     ],
 )
 async def test_quicktime_codec_container_compatibility(
@@ -298,6 +312,7 @@ async def test_quicktime_codec_container_compatibility(
     expected_codec,
     expected_tag,
     expected_suffix,
+    playback_target,
 ):
     if not check_encoder_available(required_encoder):
         pytest.skip(f"{required_encoder} unavailable")
@@ -310,7 +325,6 @@ async def test_quicktime_codec_container_compatibility(
         str(source),
     ])
 
-    playback_target = "editing_archive" if codec == "prores" else "maximum_compatibility"
     settings = _basic_settings(codec, playback_target=playback_target)
     _, _, manifest = await _run_job(source, settings)
     assert manifest.status == "completed", manifest.error
