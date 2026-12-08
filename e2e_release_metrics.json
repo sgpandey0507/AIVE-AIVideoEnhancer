@@ -1,0 +1,233 @@
+{
+  "native_tests": true,
+  "frontend_build": true,
+  "real_wgsl": true,
+  "worker_url": "/assets/browser_worker-C5BxvQDo.js",
+  "e2e_1080": {
+    "executed": true,
+    "passed": true,
+    "metrics": {
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "audio": "aac",
+      "duration": 10.0,
+      "encoded_frames": 300,
+      "wall_time_sec": 2.05344295501709,
+      "fps": 146.096096444765,
+      "mae": 3.5232927799224854,
+      "rmse": 6.132565975189209,
+      "psnr": 32.37795760997321,
+      "ssim": 0.9427110179914004,
+      "max_error": 76.0
+    },
+    "browser_vs_clean": {
+      "mae": 4.112847328186035,
+      "rmse": 7.234678268432617,
+      "psnr": 30.94241795842365,
+      "ssim": 0.9050607405335892
+    },
+    "browser_vs_native": {
+      "mae": 3.5232927799224854,
+      "rmse": 6.132565975189209,
+      "psnr": 32.37795760997321,
+      "ssim": 0.9427110179914004,
+      "max_error": 76.0
+    }
+  },
+  "e2e_4k": {
+    "executed": true,
+    "passed": true,
+    "metrics": {
+      "width": 3840,
+      "height": 2160,
+      "codec": "h264",
+      "audio": "aac",
+      "duration": 10.0,
+      "reverse_alpha_passes": 300,
+      "lanczos_h_passes": 300,
+      "lanczos_v_passes": 300,
+      "wall_time_sec": 8.226726770401001,
+      "fps": 36.466508293355766
+    }
+  },
+  "network": {
+    "executed": true,
+    "passed": true,
+    "forbidden_calls": 0
+  },
+  "offline": {
+    "executed": true,
+    "passed": true
+  },
+  "timing": {
+    "24": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "25": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "2997": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.005,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "30": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "60": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 5.0,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    },
+    "vfr": {
+      "executed": true,
+      "passed": true,
+      "output_duration": 12.523038,
+      "video_codec": "h264",
+      "audio_codec": "aac"
+    }
+  },
+  "mux_drain": {
+    "executed": true,
+    "passed": true,
+    "drained_all": true,
+    "emitted": 300,
+    "started": 300,
+    "completed": 300
+  },
+  "output_sink": {
+    "executed": true,
+    "passed": true,
+    "small_file_sink": "blob",
+    "large_file_sink": "opfs",
+    "bounded_memory": true,
+    "array_buffer_full_copy": false
+  },
+  "detection": {
+    "executed": true,
+    "passed": true,
+    "frames_sampled": 4,
+    "samples": [
+      {
+        "timestamp": 1,
+        "result": {
+          "detected": true,
+          "profile": "48",
+          "x": 1773,
+          "y": 935,
+          "width": 48,
+          "height": 48,
+          "confidence": 0.3278,
+          "margin_right": 99,
+          "margin_bottom": 97,
+          "alpha_gain": 1
+        }
+      },
+      {
+        "timestamp": 3.5,
+        "result": {
+          "detected": true,
+          "profile": "48",
+          "x": 1777,
+          "y": 935,
+          "width": 48,
+          "height": 48,
+          "confidence": 0.3956,
+          "margin_right": 95,
+          "margin_bottom": 97,
+          "alpha_gain": 1
+        }
+      },
+      {
+        "timestamp": 5,
+        "result": {
+          "detected": true,
+          "profile": "48",
+          "x": 1776,
+          "y": 935,
+          "width": 48,
+          "height": 48,
+          "confidence": 0.3502,
+          "margin_right": 96,
+          "margin_bottom": 97,
+          "alpha_gain": 1
+        }
+      },
+      {
+        "timestamp": 8,
+        "result": {
+          "detected": true,
+          "profile": "48",
+          "x": 1772,
+          "y": 935,
+          "width": 48,
+          "height": 48,
+          "confidence": 0.3488,
+          "margin_right": 100,
+          "margin_bottom": 97,
+          "alpha_gain": 1
+        }
+      }
+    ],
+    "browser_detection": {
+      "detected": true,
+      "profile": "48",
+      "x": 1775,
+      "y": 935,
+      "width": 48,
+      "height": 48,
+      "confidence": 0.3495,
+      "margin_right": 98,
+      "margin_bottom": 97,
+      "alpha_gain": 1
+    },
+    "native_detection": {
+      "x": 1782,
+      "y": 948,
+      "width": 36,
+      "height": 36,
+      "candidate_id": "freeform-36-48",
+      "profile": "48",
+      "confidence": 0.5562,
+      "margin_right": 102,
+      "margin_bottom": 96,
+      "alpha_gain": 0.65
+    },
+    "ground_truth": {
+      "profile": "48",
+      "x": 1776,
+      "y": 936,
+      "width": 48,
+      "height": 48,
+      "alpha_gain": 1.0
+    },
+    "browser_ground_truth_profile_match": true,
+    "browser_ground_truth_geometry_match": true,
+    "browser_native_profile_match": true,
+    "browser_native_geometry_delta": {
+      "dx": -7,
+      "dy": -13,
+      "dw": 12,
+      "dh": 12
+    },
+    "profile": "48",
+    "confidence": 0.3495
+  }
+}

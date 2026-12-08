@@ -1,0 +1,36 @@
+{
+  "name": "aive-aivideoenhancer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run prepare:wasm && vite",
+    "build": "npm run prepare:wasm && tsc && node --max-old-space-size=4096 ./node_modules/vite/bin/vite.js build",
+    "preview": "vite preview",
+    "prepare:wasm": "node scripts/prepare-wasm.mjs"
+  },
+  "dependencies": {
+    "@ffmpeg/core-mt": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@types/jszip": "^3.4.0",
+    "canvas-confetti": "^1.9.4",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.16.0",
+    "mediabunny": "^1.58.0",
+    "onnxruntime-web": "^1.30.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "@webgpu/types": "^0.1.72",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.5.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}

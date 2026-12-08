@@ -1,0 +1,1618 @@
+/* =================================================================== */
+/* AIVE NEXT-GEN HI-TECH LANDING PAGE & MOTION GRAPHICS SYSTEM        */
+/* =================================================================== */
+
+/* Root variables & container */
+.hitech-landing-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: clamp(20px, 3vh, 36px) clamp(16px, 4vw, 48px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(24px, 4vh, 44px);
+  z-index: 1;
+  scroll-behavior: smooth;
+}
+
+/* Background Cyber Grid */
+.hitech-cyber-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: 
+    linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 30%, black 30%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 30%, black 30%, transparent 80%);
+}
+
+html[data-theme="light"] .hitech-cyber-grid,
+:root[data-theme="light"] .hitech-cyber-grid {
+  background-image: 
+    linear-gradient(to right, rgba(2, 132, 199, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(2, 132, 199, 0.06) 1px, transparent 1px);
+}
+
+/* Ambient Glowing Orbs */
+.hitech-ambient-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(90px);
+  opacity: 0.55;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: hitechOrbDrift 20s infinite alternate ease-in-out;
+}
+
+.hitech-orb-1 {
+  width: min(500px, 60vw);
+  height: min(500px, 60vw);
+  top: -120px;
+  left: -80px;
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.42), rgba(37, 99, 235, 0.15), transparent 70%);
+}
+
+.hitech-orb-2 {
+  width: min(450px, 55vw);
+  height: min(450px, 55vw);
+  top: 15%;
+  right: -100px;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.38), rgba(99, 102, 241, 0.12), transparent 70%);
+  animation-delay: -7s;
+  animation-duration: 24s;
+}
+
+.hitech-orb-3 {
+  width: min(400px, 50vw);
+  height: min(400px, 50vw);
+  bottom: 0;
+  left: 30%;
+  background: radial-gradient(circle, rgba(20, 184, 166, 0.30), rgba(6, 182, 212, 0.1), transparent 70%);
+  animation-delay: -12s;
+  animation-duration: 22s;
+}
+
+html[data-theme="light"] .hitech-ambient-orb {
+  opacity: 0.35;
+  filter: blur(100px);
+}
+
+@keyframes hitechOrbDrift {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(40px, 30px) scale(1.08); }
+  100% { transform: translate(-30px, 50px) scale(0.95); }
+}
+
+/* Interactive Particle Canvas */
+.hitech-canvas-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Hero Section Split Layout */
+.hitech-hero-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 520px);
+  gap: clamp(24px, 4vw, 56px);
+  align-items: center;
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .hitech-hero-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+}
+
+/* Eyebrow Pill */
+.hitech-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  background: rgba(14, 165, 233, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.15);
+  margin-bottom: 14px;
+}
+
+html[data-theme="light"] .hitech-eyebrow {
+  background: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0284c7;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.1);
+}
+
+.hitech-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+  animation: hitechDotPulse 2s infinite ease-in-out;
+}
+
+@keyframes hitechDotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 8px #38bdf8; }
+  50% { opacity: 0.4; transform: scale(0.85); box-shadow: 0 0 2px #38bdf8; }
+}
+
+/* Hero Typography */
+.hitech-hero-heading {
+  font-size: clamp(32px, 3.8vw, 54px);
+  line-height: 1.05;
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  color: var(--text-primary);
+  margin: 0 0 16px 0;
+}
+
+.hitech-gradient-text {
+  background: linear-gradient(110deg, #38bdf8 0%, #60a5fa 40%, #a855f7 75%, #06b6d4 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hitechGradientShift 6s linear infinite;
+}
+
+html[data-theme="light"] .hitech-gradient-text {
+  background: linear-gradient(110deg, #0284c7 0%, #2563eb 40%, #7c3aed 75%, #0891b2 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hitechGradientShift 6s linear infinite;
+}
+
+@keyframes hitechGradientShift {
+  0% { background-position: 0% center; }
+  50% { background-position: 100% center; }
+  100% { background-position: 0% center; }
+}
+
+.hitech-hero-subtext {
+  font-size: clamp(13px, 1.2vw, 15px);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  max-width: 580px;
+  margin: 0 0 24px 0;
+}
+
+/* Capability Pills Row */
+.hitech-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+
+.hitech-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  backdrop-filter: blur(10px);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hitech-cap-pill strong {
+  color: var(--text-primary);
+}
+
+.hitech-cap-pill:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
+html[data-theme="light"] .hitech-cap-pill {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(2, 132, 199, 0.15);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+html[data-theme="light"] .hitech-cap-pill:hover {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.4);
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.15);
+}
+
+/* =================================================================== */
+/* HOLOGRAPHIC MOTION GRAPHIC VISUALIZER                               */
+/* =================================================================== */
+
+.hitech-visualizer-card {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  background: rgba(10, 15, 29, 0.75);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px);
+  margin-top: 10px;
+}
+
+html[data-theme="light"] .hitech-visualizer-card {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.22);
+  box-shadow: 0 16px 36px rgba(2, 132, 199, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Top HUD Header */
+.hitech-hud-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(7, 11, 22, 0.8);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.15);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+html[data-theme="light"] .hitech-hud-header {
+  background: rgba(240, 247, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.15);
+}
+
+.hitech-hud-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+html[data-theme="light"] .hitech-hud-tag {
+  color: #0284c7;
+}
+
+.hitech-hud-metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+
+/* Visualizer Frame Stage */
+.hitech-stage-frame {
+  position: relative;
+  width: 100%;
+  height: 220px;
+  background: #050811;
+  overflow: hidden;
+  user-select: none;
+}
+
+html[data-theme="light"] .hitech-stage-frame {
+  background: #0c1527;
+}
+
+/* Background Scene Simulation */
+.hitech-demo-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 65% 40%, #1e3a8a 0%, #0f172a 50%, #030712 100%);
+  overflow: hidden;
+}
+
+.hitech-art-mesh {
+  position: absolute;
+  inset: 0;
+  background: 
+    radial-gradient(ellipse at 75% 30%, rgba(56, 189, 248, 0.35) 0%, transparent 50%),
+    radial-gradient(ellipse at 25% 70%, rgba(168, 85, 247, 0.25) 0%, transparent 50%),
+    linear-gradient(135deg, transparent 40%, rgba(30, 58, 138, 0.4) 60%, transparent 80%);
+}
+
+/* Faux Video Elements (Landscape / Mountain Cyber Skyline) */
+.hitech-art-horizon {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 90px;
+  background: linear-gradient(to top, rgba(2, 6, 23, 0.95), transparent);
+}
+
+.hitech-art-sun {
+  position: absolute;
+  width: 90px;
+  height: 90px;
+  right: 25%;
+  top: 25px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hitech-art-sun-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, #f59e0b 0%, #ec4899 50%, transparent 80%);
+  filter: blur(4px);
+  opacity: 0.85;
+}
+
+/* Embedded Gemini Watermark inside the Sun (Raw Side) */
+.hitech-gemini-watermark-hint {
+  position: relative;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.7)) drop-shadow(0 0 14px rgba(56, 189, 248, 0.5));
+  animation: hitechGeminiHintPulse 3.2s ease-in-out infinite;
+}
+
+.hitech-gemini-star-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Subtle target acquisition dashed reticle on raw sun */
+.hitech-sun-target-reticle {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px dashed rgba(244, 63, 94, 0.5);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.2);
+  animation: hitechReticleSpin 16s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes hitechGeminiHintPulse {
+  0%, 100% {
+    opacity: 0.82;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.98;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes hitechReticleSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Split Mask Container */
+.hitech-split-raw {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  will-change: width;
+}
+
+/* Artifacts on Raw Side */
+.hitech-raw-overlay {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(0deg, rgba(0,0,0,0.25) 0px, rgba(0,0,0,0.25) 1px, transparent 1px, transparent 3px);
+  opacity: 0.65;
+  filter: blur(0.5px);
+}
+
+/* Watermark Badge on Raw Side */
+.hitech-watermark-target {
+  position: absolute;
+  bottom: 30px;
+  left: 24px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px dashed rgba(244, 63, 94, 0.7);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  color: #f43f5e;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.35);
+  animation: hitechWatermarkBlink 2.4s infinite ease-in-out;
+}
+
+@keyframes hitechWatermarkBlink {
+  0%, 100% { border-color: rgba(244, 63, 94, 0.8); box-shadow: 0 0 16px rgba(244, 63, 94, 0.35); }
+  50% { border-color: rgba(244, 63, 94, 0.3); box-shadow: 0 0 4px rgba(244, 63, 94, 0.1); }
+}
+
+/* Enhanced 4K Clean Indicator on Clean Side */
+.hitech-clean-target {
+  position: absolute;
+  bottom: 30px;
+  right: 24px;
+  padding: 6px 12px;
+  background: rgba(6, 78, 59, 0.65);
+  border: 1px solid rgba(52, 211, 153, 0.7);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  color: #34d399;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.3);
+}
+
+/* Dynamic Laser Scanline */
+.hitech-scanline-laser {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(180deg, #38bdf8 0%, #ffffff 50%, #38bdf8 100%);
+  box-shadow: 0 0 14px 3px rgba(56, 189, 248, 0.85), 0 0 28px 6px rgba(56, 189, 248, 0.4);
+  pointer-events: none;
+  z-index: 10;
+  will-change: left;
+}
+
+.hitech-laser-glow-pill {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #0284c7;
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+
+/* Bottom Telemetry HUD Bar */
+.hitech-hud-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(7, 11, 22, 0.9);
+  border-top: 1px solid rgba(56, 189, 248, 0.15);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+}
+
+html[data-theme="light"] .hitech-hud-footer {
+  background: rgba(240, 247, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.15);
+}
+
+/* Animated Equalizer Waves */
+.hitech-equalizer-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.hitech-eq-bar {
+  width: 2px;
+  background: #38bdf8;
+  border-radius: 1px;
+  animation: hitechEqBounce 1.2s infinite ease-in-out;
+}
+
+.hitech-eq-bar:nth-child(1) { height: 40%; animation-delay: 0.1s; }
+.hitech-eq-bar:nth-child(2) { height: 80%; animation-delay: 0.3s; }
+.hitech-eq-bar:nth-child(3) { height: 60%; animation-delay: 0.15s; }
+.hitech-eq-bar:nth-child(4) { height: 100%; animation-delay: 0.4s; }
+.hitech-eq-bar:nth-child(5) { height: 50%; animation-delay: 0.2s; }
+.hitech-eq-bar:nth-child(6) { height: 75%; animation-delay: 0.35s; }
+
+@keyframes hitechEqBounce {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+/* =================================================================== */
+/* SCI-FI UPLOAD COCKPIT DROPZONE                                      */
+/* =================================================================== */
+
+.hitech-upload-cockpit {
+  position: relative;
+  isolation: isolate;
+  border-radius: 24px;
+  padding: clamp(24px, 3.5vw, 36px);
+  background: linear-gradient(160deg, rgba(13, 20, 36, 0.88), rgba(9, 14, 26, 0.94));
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 20px;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .hitech-upload-cockpit {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.94), rgba(240, 247, 255, 0.92));
+  border-color: rgba(2, 132, 199, 0.25);
+  box-shadow: 0 24px 60px rgba(2, 132, 199, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.hitech-upload-cockpit:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 28px 70px rgba(14, 165, 233, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="light"] .hitech-upload-cockpit:hover {
+  border-color: rgba(2, 132, 199, 0.45);
+  box-shadow: 0 28px 70px rgba(2, 132, 199, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* Rotating Border Beam Effect */
+.hitech-cockpit-beam {
+  position: absolute;
+  inset: -2px;
+  border-radius: 26px;
+  background: conic-gradient(from 0deg, transparent 0deg, transparent 270deg, #38bdf8 320deg, #a855f7 360deg);
+  animation: hitechBeamSpin 5s linear infinite;
+  z-index: -1;
+  opacity: 0.8;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  padding: 2px;
+}
+
+@keyframes hitechBeamSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Corner Reticle Brackets */
+.hitech-reticle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: rgba(56, 189, 248, 0.5);
+  pointer-events: none;
+}
+
+.hitech-reticle-tl { top: 10px; left: 10px; border-top: 2px solid; border-left: 2px solid; }
+.hitech-reticle-tr { top: 10px; right: 10px; border-top: 2px solid; border-right: 2px solid; }
+.hitech-reticle-bl { bottom: 10px; left: 10px; border-bottom: 2px solid; border-left: 2px solid; }
+.hitech-reticle-br { bottom: 10px; right: 10px; border-bottom: 2px solid; border-right: 2px solid; }
+
+html[data-theme="light"] .hitech-reticle {
+  border-color: rgba(2, 132, 199, 0.45);
+}
+
+/* Central Holographic Pulsing Reactor */
+.hitech-pulse-core {
+  position: relative;
+  width: 90px;
+  height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.hitech-reactor-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  animation: hitechCorePulse 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.hitech-reactor-ring-1 {
+  width: 100%;
+  height: 100%;
+  animation-delay: 0s;
+}
+
+.hitech-reactor-ring-2 {
+  width: 125%;
+  height: 125%;
+  animation-delay: 0.8s;
+  border-color: rgba(168, 85, 247, 0.3);
+}
+
+.hitech-reactor-ring-3 {
+  width: 150%;
+  height: 150%;
+  animation-delay: 1.6s;
+  border-color: rgba(6, 182, 212, 0.2);
+}
+
+@keyframes hitechCorePulse {
+  0% { transform: scale(0.65); opacity: 0.8; }
+  100% { transform: scale(1.3); opacity: 0; }
+}
+
+.hitech-core-icon-node {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.25), rgba(37, 99, 235, 0.15));
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #38bdf8;
+  position: relative;
+  z-index: 2;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: hitechLevitate 3s infinite ease-in-out;
+}
+
+@keyframes hitechLevitate {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+html[data-theme="light"] .hitech-core-icon-node {
+  background: linear-gradient(135deg, rgba(2, 132, 199, 0.18), rgba(37, 99, 235, 0.1));
+  border-color: rgba(2, 132, 199, 0.4);
+  color: #0284c7;
+  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.hitech-cockpit-title {
+  color: var(--text-primary) !important;
+}
+
+.hitech-cockpit-subtitle {
+  color: var(--text-secondary) !important;
+}
+
+/* Upload Primary CTA Button */
+.hitech-cta-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 13px 32px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #0284c7 0%, #2563eb 50%, #1d4ed8 100%);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hitech-cta-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 32px rgba(37, 99, 235, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  filter: brightness(1.08);
+}
+
+.hitech-cta-button:active {
+  transform: translateY(0.5px);
+}
+
+/* Supported Formats Pills */
+.hitech-formats-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hitech-format-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(56, 189, 248, 0.15);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+html[data-theme="light"] .hitech-format-chip {
+  background: rgba(240, 247, 255, 0.8);
+  border-color: rgba(2, 132, 199, 0.15);
+  color: var(--text-secondary);
+}
+
+/* Batch Indicator */
+.hitech-batch-callout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.2);
+}
+
+html[data-theme="light"] .hitech-batch-callout {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+/* =================================================================== */
+/* 4 HITECH FEATURE CARDS (GRID)                                       */
+/* =================================================================== */
+
+.hitech-features-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: clamp(14px, 1.8vw, 22px);
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .hitech-features-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .hitech-features-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hitech-feature-card {
+  position: relative;
+  border-radius: 16px;
+  padding: 20px;
+  background: rgba(13, 20, 36, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .hitech-feature-card {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(2, 132, 199, 0.14);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+}
+
+.hitech-feature-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(56, 189, 248, 0.35);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.3), 0 0 20px rgba(56, 189, 248, 0.12);
+}
+
+html[data-theme="light"] .hitech-feature-card:hover {
+  border-color: rgba(2, 132, 199, 0.35);
+  box-shadow: 0 14px 30px rgba(2, 132, 199, 0.12);
+}
+
+.hitech-card-glow-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--card-glow, #38bdf8), transparent);
+  opacity: 0.6;
+  transition: opacity 0.25s ease;
+}
+
+.hitech-feature-card:hover .hitech-card-glow-line {
+  opacity: 1;
+}
+
+.hitech-card-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--card-glow, #38bdf8);
+}
+
+html[data-theme="light"] .hitech-card-icon-wrap {
+  background: rgba(240, 247, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.hitech-card-badge {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.1);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  display: inline-block;
+  align-self: flex-start;
+}
+
+html[data-theme="light"] .hitech-card-badge {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0284c7;
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.hitech-card-title {
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--text-primary);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.hitech-card-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* =================================================================== */
+/* SYSTEM TELEMETRY TICKER BAR                                        */
+/* =================================================================== */
+
+.hitech-system-ticker {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: rgba(10, 15, 29, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.12);
+  backdrop-filter: blur(12px);
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+}
+
+html[data-theme="light"] .hitech-system-ticker {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(2, 132, 199, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.hitech-ticker-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.hitech-ticker-item strong {
+  color: var(--text-primary);
+}
+
+.hitech-status-online {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #34d399;
+  box-shadow: 0 0 6px #34d399;
+}
+
+/* =================================================================== */
+/* HI-TECH MODAL MOTION GRAPHICS & COCKPIT SYSTEM                     */
+/* =================================================================== */
+
+.hitech-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 2.5vw, 24px);
+  overflow-y: auto;
+  animation: aiveFadeBackdrop 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.hitech-modal-backdrop-bg {
+  position: fixed;
+  inset: 0;
+  background: rgba(3, 7, 18, 0.78);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+}
+
+html[data-theme="light"] .hitech-modal-backdrop-bg {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.hitech-modal-window {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  margin: auto;
+  border-radius: 24px;
+  background: linear-gradient(165deg, rgba(13, 20, 36, 0.94), rgba(8, 13, 24, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.7), 0 0 40px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(30px);
+  -webkit-backdrop-filter: blur(30px);
+  overflow: hidden;
+  animation: aiveModalSpring 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-theme="light"] .hitech-modal-window {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.96), rgba(240, 247, 255, 0.94));
+  border-color: rgba(2, 132, 199, 0.24);
+  box-shadow: 0 32px 80px rgba(2, 132, 199, 0.18), 0 0 30px rgba(2, 132, 199, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+@keyframes aiveModalSpring {
+  0% { opacity: 0; transform: scale(0.94) translateY(14px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Modal Rotating Border Beam */
+.hitech-modal-beam {
+  position: absolute;
+  inset: -2px;
+  border-radius: 26px;
+  background: conic-gradient(from 0deg, transparent 0deg, transparent 270deg, #38bdf8 320deg, #a855f7 360deg);
+  animation: hitechBeamSpin 6s linear infinite;
+  z-index: -1;
+  opacity: 0.65;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  padding: 2px;
+  pointer-events: none;
+}
+
+/* Modal Top HUD Header */
+.hitech-modal-header {
+  position: relative;
+  padding: 20px 24px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.14);
+  background: rgba(10, 16, 30, 0.6);
+  flex-shrink: 0;
+}
+
+html[data-theme="light"] .hitech-modal-header {
+  background: rgba(240, 247, 255, 0.85);
+  border-color: rgba(2, 132, 199, 0.15);
+}
+
+.hitech-modal-title {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hitech-modal-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.hitech-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+}
+
+.hitech-close-btn:hover {
+  background: rgba(244, 63, 94, 0.15);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #f43f5e;
+  transform: rotate(90deg);
+}
+
+/* Modal Content Container */
+.hitech-modal-body {
+  padding: clamp(18px, 3vw, 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1;
+}
+
+/* Modal Footer */
+.hitech-modal-footer {
+  padding: 14px 24px;
+  background: rgba(7, 11, 22, 0.7);
+  border-top: 1px solid rgba(56, 189, 248, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+html[data-theme="light"] .hitech-modal-footer {
+  background: rgba(240, 247, 255, 0.85);
+  border-color: rgba(2, 132, 199, 0.15);
+}
+
+/* Pipeline Flowchart Visualizer (About Modal) */
+.hitech-pipeline-card {
+  position: relative;
+  border-radius: 16px;
+  padding: 16px;
+  background: rgba(10, 15, 29, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .hitech-pipeline-card {
+  background: rgba(240, 247, 255, 0.85);
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.hitech-pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 640px) {
+  .hitech-pipeline-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.hitech-pipeline-step {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+  align-items: center;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.hitech-pipeline-step:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+html[data-theme="light"] .hitech-pipeline-step {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.15);
+}
+
+.hitech-step-num {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: #38bdf8;
+  letter-spacing: 0.1em;
+}
+
+html[data-theme="light"] .hitech-step-num {
+  color: #0284c7;
+}
+
+/* Privacy Security Enclave Sandbox Graphic */
+.hitech-sandbox-box {
+  position: relative;
+  border-radius: 16px;
+  padding: 18px;
+  background: radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.12), rgba(6, 78, 59, 0.05) 70%, transparent);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  overflow: hidden;
+}
+
+html[data-theme="light"] .hitech-sandbox-box {
+  background: radial-gradient(circle at 50% 50%, rgba(5, 150, 105, 0.08), rgba(240, 253, 244, 0.5) 70%, transparent);
+  border-color: rgba(5, 150, 105, 0.25);
+}
+
+.hitech-sandbox-rings {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hitech-shield-spinner {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px dashed rgba(52, 211, 153, 0.5);
+  animation: hitechShieldRotate 12s linear infinite;
+}
+
+@keyframes hitechShieldRotate {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Pricing Holographic Cards */
+.hitech-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+
+@media (max-width: 768px) {
+  .hitech-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hitech-pricing-card {
+  position: relative;
+  border-radius: 20px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: rgba(13, 20, 36, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  backdrop-filter: blur(16px);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .hitech-pricing-card {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.18);
+}
+
+.hitech-pricing-card.is-pro {
+  border: 2px solid rgba(52, 211, 153, 0.55);
+  box-shadow: 0 16px 40px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  background: linear-gradient(165deg, rgba(6, 78, 59, 0.22), rgba(13, 20, 36, 0.88));
+}
+
+html[data-theme="light"] .hitech-pricing-card.is-pro {
+  border-color: rgba(5, 150, 105, 0.5);
+  box-shadow: 0 16px 40px rgba(5, 150, 105, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  background: linear-gradient(165deg, rgba(240, 253, 244, 0.95), rgba(255, 255, 255, 0.9));
+}
+
+.hitech-pricing-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+}
+
+/* Accordion FAQ in Pricing */
+.hitech-faq-item {
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  padding: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.hitech-faq-item:hover {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.7);
+}
+
+html[data-theme="light"] .hitech-faq-item {
+  background: rgba(240, 247, 255, 0.75);
+  border-color: rgba(2, 132, 199, 0.14);
+}
+
+html[data-theme="light"] .hitech-faq-item:hover {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.35);
+}
+
+/* =================================================================== */
+/* HI-TECH AUTH GATEWAY (LOGIN, SIGN IN, SIGN UP)                     */
+/* =================================================================== */
+
+.hitech-auth-card {
+  max-width: 440px;
+}
+
+.hitech-auth-crest {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(99, 102, 241, 0.25));
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.25);
+}
+
+.hitech-auth-crest-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 24px;
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  animation: hitechReticleSpin 18s linear infinite;
+}
+
+.hitech-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  gap: 4px;
+  width: 100%;
+}
+
+html[data-theme="light"] .hitech-auth-tabs {
+  background: rgba(240, 247, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.hitech-auth-tab {
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.hitech-auth-tab.is-active {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+  border-color: rgba(56, 189, 248, 0.4);
+  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.35);
+}
+
+.hitech-auth-tab:not(.is-active):hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* Instant 1-Click Access Button */
+.hitech-auth-instant-btn {
+  width: 100%;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #059669 0%, #0d9488 50%, #0284c7 100%);
+  background-size: 200% 200%;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(5, 150, 105, 0.3);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: hitechGradientShift 6s ease infinite;
+}
+
+.hitech-auth-instant-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 32px rgba(5, 150, 105, 0.45);
+  border-color: rgba(52, 211, 153, 0.8);
+}
+
+.hitech-auth-input-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.hitech-auth-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 46px 0 38px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  outline: none;
+  transition: all 0.2s ease;
+}
+
+html[data-theme="light"] .hitech-auth-input {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0f172a;
+}
+
+.hitech-auth-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+}
+
+.hitech-auth-input-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.hitech-auth-input-btn {
+  position: absolute;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #0284c7;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.hitech-auth-input-btn:hover {
+  background: #38bdf8;
+  transform: scale(1.05);
+}
+
+/* =================================================================== */
+/* HI-TECH USER DASHBOARD CONTROL CENTER                               */
+/* =================================================================== */
+
+.hitech-dashboard-card {
+  max-width: 780px;
+}
+
+.hitech-dashboard-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .hitech-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hitech-dashboard-panel {
+  position: relative;
+  border-radius: 18px;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+html[data-theme="light"] .hitech-dashboard-panel {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(2, 132, 199, 0.2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+}
+
+.hitech-avatar-stage {
+  position: relative;
+  display: inline-block;
+}
+
+.hitech-avatar-radar {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px dashed rgba(16, 185, 129, 0.6);
+  animation: hitechReticleSpin 12s linear infinite;
+}
+
+.hitech-meter-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  overflow: hidden;
+  padding: 1px;
+}
+
+html[data-theme="light"] .hitech-meter-bar {
+  background: rgba(226, 232, 240, 0.8);
+  border-color: rgba(2, 132, 199, 0.2);
+}
+
+.hitech-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #34d399);
+  transition: width 0.4s ease;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+}
+
+/* =================================================================== */
+/* HI-TECH SIGN OUT / TERMINATION MODAL                                */
+/* =================================================================== */
+
+.hitech-signout-card {
+  max-width: 440px;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+.hitech-signout-warning-crest {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: rgba(244, 63, 94, 0.15);
+  border: 1px solid rgba(244, 63, 94, 0.4);
+  color: #f43f5e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(244, 63, 94, 0.3);
+  position: relative;
+}
+
+.hitech-signout-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 24px;
+  border: 1px dashed rgba(244, 63, 94, 0.5);
+  animation: hitechReticleSpin 14s linear infinite;
+}
+
+.hitech-signout-confirm-btn {
+  flex: 1;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #e11d48, #be123c);
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 6px 20px rgba(225, 29, 72, 0.35);
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hitech-signout-confirm-btn:hover {
+  background: linear-gradient(135deg, #f43f5e, #e11d48);
+  box-shadow: 0 8px 28px rgba(244, 63, 94, 0.5);
+  transform: translateY(-1px);
+}
+
+.hitech-signout-cancel-btn {
+  flex: 1;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.hitech-signout-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+

@@ -1,0 +1,11 @@
+{
+  "test_type": "real_chrome_webgpu_production_wgsl",
+  "executed": true,
+  "mae": 0.3884548544883728,
+  "rmse": 0.7454530596733093,
+  "psnr": 50.68238592439847,
+  "ssim": 0.9999347709662461,
+  "max_error": 2.0,
+  "gpu_adapter": "Chrome Metal WebGPU",
+  "production_wgsl_pass": true
+}
