@@ -80,5 +80,5 @@ jobs:
       - name: QuickTime / AVFoundation compatibility
         run: ./venv/bin/pytest tests/test_direct_final_mux.py -q -k quicktime_codec_container_compatibility
 
-      - name: macOS native detector freeze
+      - name: macOS native detector fixture localization
         run: ./venv/bin/pytest tests/test_native_detector_freeze_regression.py -q
