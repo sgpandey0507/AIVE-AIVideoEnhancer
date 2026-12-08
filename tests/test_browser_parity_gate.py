@@ -7,14 +7,18 @@ Evaluates:
 """
 
 import json
+import re
+from pathlib import Path
+
 import numpy as np
 import pytest
-from pathlib import Path
 from skimage.metrics import structural_similarity as ssim_fn
 
 from backend.services.reverse_alpha_remover import ReverseAlphaRemover, reverse_alpha_remover
+from backend.tools.export_wgsl_shaders import extract_template_literal
 
 CANONICAL_BUNDLE_PATH = Path(__file__).resolve().parent.parent / "frontend" / "src" / "engine" / "canonical_watermark_profiles.ts"
+WGSL_SOURCE_PATH = Path(__file__).resolve().parent.parent / "frontend" / "src" / "engine" / "wgsl_shaders.ts"
 
 
 def test_canonical_watermark_profile_bundle_exists():
@@ -26,7 +30,13 @@ def test_canonical_watermark_profile_bundle_exists():
     assert '"96": {' in content or '"48": {' in content
 
 
-def test_frame_level_reverse_alpha_mathematical_parity():
+def test_generated_wgsl_export_matches_production_source(wgsl_production_shaders):
+    source = WGSL_SOURCE_PATH.read_text(encoding="utf-8")
+    assert wgsl_production_shaders["reverseAlpha"] == extract_template_literal(source, "REVERSE_ALPHA_WGSL_SHADER")
+    assert wgsl_production_shaders["lanczos3Scaler"] == extract_template_literal(source, "LANCZOS3_SCALER_WGSL_SHADER")
+
+
+def test_frame_level_reverse_alpha_mathematical_parity(wgsl_production_shaders):
     """
     Evaluates mathematical parity between Python ReverseAlphaRemover math
     and TS/WGSL canonical reverse-alpha math on ground truth synthetic frames.
@@ -57,11 +67,18 @@ def test_frame_level_reverse_alpha_mathematical_parity():
     native_clean[wy:wy+wh, wx:wx+ww] = native_restored
 
     # 2. Pure Math Model of WGSL Shader Math ((C_src - alpha * logo) / (1 - alpha))
+    production_shader = wgsl_production_shaders["reverseAlpha"]
+    noise_floor_match = re.search(r"const ALPHA_NOISE_FLOOR: f32 = ([\d.eE+-]+);", production_shader)
+    threshold_match = re.search(r"const ALPHA_THRESHOLD: f32 = ([\d.eE+-]+);", production_shader)
+    assert noise_floor_match is not None
+    assert threshold_match is not None
+    alpha_noise_floor = float(noise_floor_match.group(1))
+    alpha_threshold = float(threshold_match.group(1))
     alpha_mag = np.abs(alpha_map)
-    signal_alpha = np.maximum(0.0, alpha_mag - (1.0 / 255.0)) * 1.0
+    signal_alpha = np.maximum(0.0, alpha_mag - alpha_noise_floor) * 1.0
     effective_alpha = np.minimum(alpha_mag * 1.0, 0.99)
     denom = np.maximum(1.0 - effective_alpha, 0.01)
-    mask = signal_alpha >= 0.0005
+    mask = signal_alpha >= alpha_threshold
     val = (crop_wm.astype(np.float32) - effective_alpha * logo_val) / denom
     wgsl_simulated_roi = np.where(mask, np.clip(np.round(val), 0, 255), crop_wm.astype(np.float32))
     wgsl_clean = watermarked_frame.copy()

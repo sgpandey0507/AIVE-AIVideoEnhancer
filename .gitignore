@@ -32,8 +32,6 @@ backend/data/*.db*
 *.webm
 *.avi
 *.mkv
-!sample/sample_video.mp4
-!sample/test.mp4
 
 # OS and Editor
 .DS_Store

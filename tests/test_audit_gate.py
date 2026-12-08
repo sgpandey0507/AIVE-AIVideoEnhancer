@@ -197,8 +197,10 @@ def test_watermark_detection_multi_profile():
     # Test clean video with NO watermark
     clean_frame = np.full((1080, 1920, 3), 120, dtype=np.uint8)
     det_clean = reverse_alpha_remover.detect_watermark(clean_frame)
-    if det_clean:
-        assert det_clean["confidence"] < 0.25, f"False positive with high confidence on clean frame: {det_clean}"
+    assert det_clean is None
+    cleaned, no_detection = reverse_alpha_remover.remove_watermark_from_frame(clean_frame)
+    assert no_detection is None
+    assert np.array_equal(cleaned, clean_frame)
 
 
 def test_scene_cut_resets_temporal_history():
@@ -500,7 +502,7 @@ async def test_fastapi_endpoints_e2e():
 
     sample_vid = Path("sample/test.mp4")
     if not sample_vid.exists():
-        return
+        pytest.skip("The end-to-end API test requires a locally supplied watermarked sample video.")
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as ac:
         # 1. Upload

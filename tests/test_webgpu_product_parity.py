@@ -6,6 +6,7 @@ ROUTER = (ROOT / "frontend/src/engine/engine_router.ts").read_text(encoding="utf
 CAPABILITY = (ROOT / "frontend/src/engine/capability.ts").read_text(encoding="utf-8")
 PROBE = (ROOT / "frontend/src/engine/browser_metadata_probe.ts").read_text(encoding="utf-8")
 WORKER = (ROOT / "frontend/src/engine/browser_worker.ts").read_text(encoding="utf-8")
+WASM_PREPARE = (ROOT / "frontend/scripts/prepare-wasm.mjs").read_text(encoding="utf-8")
 
 
 def test_webgpu_requires_full_browser_video_stack():
@@ -36,7 +37,7 @@ def test_browser_worker_scaling_semantics_match_ui():
 def test_webgpu_ready_state_uses_real_html_video_playback():
     assert "localVideoUrl" in APP
     assert "<video" in APP
-    assert "src={localVideoUrl}" in APP
+    assert "src={previewResultUrl || localVideoUrl || undefined}" in APP
     assert "onTimeUpdate" in APP
     assert "handlePlaybackToggle" in APP
     assert "handleTimelineSeek" in APP
@@ -80,7 +81,7 @@ def test_webgpu_manual_inpainting_has_local_preview_and_truthful_ui():
     assert "browserLocalInpaintPreview" in PREVIEW
     assert "browserLocalInpaintPreview" in APP
     assert "Local WebGPU optical-flow & diffusion active." in SETTINGS_PANEL
-    assert "Cleanly restores animated and static watermark regions." in SETTINGS_PANEL
+    assert "Cleanly restores animated and static overlay regions." in SETTINGS_PANEL
 
 
 def test_manual_inpainting_requires_real_region_and_sampler_is_bounded():
@@ -144,7 +145,7 @@ def test_webgpu_vfr_preserves_source_timestamps():
     assert "VideoSampleSink" in WORKER
     assert "timestamp: frame.timestamp" in WORKER
     assert "new VideoFrame(canvas, { timestamp, duration })" in WORKER
-    assert "VFR • timestamp-preserved" in APP
+    assert "source timestamps are preserved." in APP
 
 
 def test_webgpu_audio_policy_supports_passthrough_and_capability_gated_aac_transcode():
@@ -220,7 +221,7 @@ def test_browser_vfr_detection_and_timestamp_preservation_are_explicit():
     assert "underlyingFrameRate === null" in PROBE
     assert "minFrameRate" in PROBE
     assert "maxFrameRate" in PROBE
-    assert "VFR • timestamp-preserved" in APP
+    assert "source timestamps are preserved." in APP
     assert "timestamp: frame.timestamp" in WORKER
     assert "duration: frame.duration" in WORKER
 
@@ -321,7 +322,8 @@ def test_main10_wasm_fallback_is_cross_origin_isolated_and_multithread_capabilit
     assert "crossOriginIsolated" in MAIN10_WASM
     assert "SharedArrayBuffer" in MAIN10_WASM
     assert "@ffmpeg/core-mt" in PACKAGE
-    assert "ffmpeg-core.worker.js" in PACKAGE
+    assert "@ffmpeg/core-mt/dist/esm/ffmpeg-core.worker.js" in WASM_PREPARE
+    assert "ffmpeg-core.worker.js" in WASM_PREPARE
     assert "Cross-Origin-Opener-Policy" in BACKEND_MAIN
     assert "Cross-Origin-Embedder-Policy" in BACKEND_MAIN
     assert 'credentialless' in BACKEND_MAIN

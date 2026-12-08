@@ -382,7 +382,7 @@ self.onmessage = async (e: MessageEvent<WorkerProcessRequest>) => {
     const denom = maxGrad > 0 ? maxGrad : 1e-6;
     for (let i = 0; i < profWidth * profHeight; i++) {
       const edge = Math.sqrt(grads[i] / denom);
-      const boosted = Math.max(0.0, Math.min(0.99, profileData.alpha[i] + edge * 0.045));
+      const boosted = Math.max(0.0, Math.min(0.99, profileData.alpha[i] + edge * 0.01));
       rawAlphaArray[i] = Math.max(0, Math.min(255, Math.round(boosted * 255)));
     }
     const paddedBytesPerRow = Math.ceil(profWidth / 256) * 256;

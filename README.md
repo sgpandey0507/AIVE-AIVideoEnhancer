@@ -83,15 +83,16 @@ Open **`http://127.0.0.1:8765`** in your browser. The included `start.command` l
 ### Command Line Interface
 
 The examples below use the macOS/Linux `./gwr` wrapper. On Windows, replace `./gwr` with `.\venv\Scripts\python.exe -m backend.cli`.
+No sample videos are bundled; replace `input.mp4` with a video you have permission to process.
 
 #### Deep Media & Color Inspection:
 ```bash
-./gwr inspect sample/sample_video.mp4
+./gwr inspect input.mp4
 ```
 
 #### Watermark Removal & Direct Lanczos Upscale:
 ```bash
-./gwr remove sample/sample_video.mp4 -o output/clean_1080p.mp4 --resolution 1080p --scaler lanczos --sharpen
+./gwr remove input.mp4 -o output/clean_1080p.mp4 --resolution 1080p --scaler lanczos --sharpen
 ```
 
 #### Processing HDR/10-bit Input (with explicit SDR acknowledgement):
@@ -101,7 +102,7 @@ The examples below use the macOS/Linux `./gwr` wrapper. On Windows, replace `./g
 
 #### Run Objective Quality & Performance Benchmark:
 ```bash
-./gwr benchmark sample/sample_video.mp4
+./gwr benchmark input.mp4
 ```
 
 ---
@@ -184,3 +185,5 @@ Run the full automated test and benchmark suite:
 **AIVE-AIVideoEnhancer** is licensed under the Apache License 2.0. See [LICENSE](LICENSE).
 
 This project is intended exclusively for media that the user owns or is authorized to modify.
+
+The bundled FDnCNN ONNX models have separate MIT licensing; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The provenance and redistribution terms for the watermark profile/template assets in `backend/assets` have not yet been independently established.

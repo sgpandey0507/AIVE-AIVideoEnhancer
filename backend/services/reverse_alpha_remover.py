@@ -65,7 +65,7 @@ class ReverseAlphaRemover:
             logger.warning(f"Could not initialize FDnCNN ONNX model: {e}")
         return None
 
-    def enhance_video_alpha_edges(self, alpha_map: np.ndarray, strength: float = 0.045) -> np.ndarray:
+    def enhance_video_alpha_edges(self, alpha_map: np.ndarray, strength: float = 0.01) -> np.ndarray:
         """
         Boosts the alpha map at the boundary edges of the watermark to counteract
         the H.264 / H.265 DCT block compression blurring on sharp alpha transitions.
@@ -152,6 +152,7 @@ class ReverseAlphaRemover:
 
             if width == 1280 and height == 720:
                 cands.extend([
+                    {'id': 'veo-720p-large-96', 'size': 96, 'mr': 64, 'mb': 64, 'profile': '96-20260520'},
                     {'id': 'veo-720p-3-inset-48', 'size': 48, 'mr': 96, 'mb': 96, 'profile': '48'},
                     {'id': 'veo-720p-1-standard-48', 'size': 48, 'mr': 72, 'mb': 72, 'profile': '48'},
                     {'id': 'veo-720p-2-compact-48', 'size': 44, 'mr': 29, 'mb': 40, 'profile': '48'},
@@ -188,8 +189,6 @@ class ReverseAlphaRemover:
         """
         h, w = image.shape[:2]
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-        is_portrait = h > w
-        scale = min(w / 1080.0, h / 1920.0) if is_portrait else min(w / 1920.0, h / 1080.0)
 
         candidates = self.resolve_video_candidates(w, h)
         best_cand = None
@@ -267,11 +266,15 @@ class ReverseAlphaRemover:
             roi_x, roi_y = w - roi_w, h - roi_h
             roi_gray = gray[roi_y:h, roi_x:w]
 
-            sizes_to_scan = [72, int(round(72 * scale))] if (w >= 1000 or h >= 1000) else [48]
-            for size in sizes_to_scan:
+            scan_configs = (
+                [(36, "36"), (44, "48"), (48, "48")]
+                if w <= 1280 or h <= 720
+                else [(48, "48"), (96, "96"), (72, "96"), (44, "48")]
+            )
+            for size, profile in scan_configs:
                 if size > min(roi_w, roi_h) - 10:
                     continue
-                templ = self.get_alpha_map(size, size, "96-20260520")
+                templ = self.get_alpha_map(size, size, profile)
                 templ = self.enhance_video_alpha_edges(templ, strength=0.045)
                 res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
                 _, max_val, _, max_loc = cv2.minMaxLoc(res_gray)
@@ -288,8 +291,8 @@ class ReverseAlphaRemover:
                             "y": int(ay),
                             "width": int(size),
                             "height": int(size),
-                            "candidate_id": f"freeform-{size}-96-20260520",
-                            "profile": "96-20260520",
+                            "candidate_id": f"freeform-{size}-{profile}",
+                            "profile": profile,
                             "confidence": round(float(max_val), 4),
                             "margin_right": int(mr),
                             "margin_bottom": int(mb),
@@ -300,21 +303,7 @@ class ReverseAlphaRemover:
             best_cand["alpha_gain"] = 1.0
             return best_cand
 
-        # High-confidence canonical fallback for standard video aspect ratios
-        sz = int(round(72 * scale)) if (w >= 1000 or h >= 1000) else 48
-        mg = int(round(144 * scale)) if is_portrait else int(round(108 * scale))
-        return {
-            "x": max(0, w - mg - sz),
-            "y": max(0, h - mg - sz),
-            "width": sz,
-            "height": sz,
-            "profile": "96-20260520",
-            "confidence": 0.5,
-            "margin_right": mg,
-            "margin_bottom": mg,
-            "alpha_gain": 1.0,
-            "candidate_id": "canonical-fallback"
-        }
+        return None
 
     def apply_reverse_alpha(
         self,
@@ -371,7 +360,7 @@ class ReverseAlphaRemover:
         wy: int,
         ws: int,
         alpha_raw: np.ndarray,
-        sigma: float = 75.0
+        sigma: float = 40.0
     ) -> np.ndarray:
         """
         Cleans codec ringing and compression artifacts around the reverse-alpha reconstructed ROI
@@ -397,6 +386,7 @@ class ReverseAlphaRemover:
         dilated = cv2.dilate(np.sqrt(np.clip((grad - grad.min()) / (grad.max() - grad.min() + 1e-6), 0, 1)), kernel)
         blurred = cv2.GaussianBlur(dilated, (5, 5), 2.0)
         weights_roi = np.clip(blurred * 1.8, 0, 1)
+        weights_roi = cv2.GaussianBlur(weights_roi, (3, 3), 1.0)
 
         offset_x = wx - x0
         offset_y = wy - y0
@@ -405,7 +395,7 @@ class ReverseAlphaRemover:
 
         weights_200 = np.zeros((200, 200), dtype=np.float32)
         weights_200[offset_y:offset_y+ws, offset_x:offset_x+ws] = weights_roi
-        weights_200 = cv2.GaussianBlur(weights_200, (3, 3), 1.0)[:, :, None]
+        weights_200 = weights_200[:, :, None]
 
         crop = frame[y0:y0+200, x0:x0+200]
         crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
@@ -432,7 +422,7 @@ class ReverseAlphaRemover:
         frame: np.ndarray,
         position: Optional[Dict[str, Any]] = None,
         alpha_gain: float = 1.0
-    ) -> Tuple[np.ndarray, Dict[str, Any]]:
+    ) -> Tuple[np.ndarray, Optional[Dict[str, Any]]]:
         """
         Detects and removes Gemini / Veo watermark from a single frame using Reverse Alpha Blending
         combined with Allenk FDnCNN codec ringing cleanup.
@@ -442,25 +432,15 @@ class ReverseAlphaRemover:
 
         if position is None:
             position = self.detect_watermark(frame)
-        if position is None:
-            candidates = self.resolve_video_candidates(w, h)
-            position = candidates[0] if candidates else {
-                "x": max(0, w - 192),
-                "y": max(0, h - 192),
-                "width": 96,
-                "height": 96,
-                "alpha_gain": alpha_gain,
-                "profile": "96-20260520",
-            }
+            if position is None:
+                return frame.copy(), None
 
         x = position["x"]
         y = position["y"]
         sw = position["width"]
         sh = position["height"]
         gain = position.get("alpha_gain", alpha_gain)
-        profile = position.get("profile", "96-20260520")
-        if profile == "auto":
-            profile = "96-20260520"
+        profile = position.get("profile") or "auto"
 
         # Boundary checks
         x = max(0, min(w - 1, x))
@@ -470,7 +450,7 @@ class ReverseAlphaRemover:
 
         alpha_map = self.get_alpha_map(sw, sh, profile=profile)
         # Apply Edge Boost for video compression
-        alpha_enhanced = self.enhance_video_alpha_edges(alpha_map, strength=0.045)
+        alpha_enhanced = self.enhance_video_alpha_edges(alpha_map, strength=0.01)
 
         crop = frame[y:y+sh, x:x+sw]
         restored_crop = self.apply_reverse_alpha(crop, alpha_enhanced, alpha_gain=gain, apply_polish=False)

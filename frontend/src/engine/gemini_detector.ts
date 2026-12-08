@@ -76,6 +76,7 @@ export function resolveVideoCandidates(width: number, height: number): Candidate
 
     if (width === 1280 && height === 720) {
       cands.push(
+        { id: 'veo-720p-large-96', size: 96, mr: 64, mb: 64, profile: '96-20260520' },
         { id: 'veo-720p-3-inset-48', size: 48, mr: 96, mb: 96, profile: '48' },
         { id: 'veo-720p-1-standard-48', size: 48, mr: 72, mb: 72, profile: '48' },
         { id: 'veo-720p-2-compact-48', size: 44, mr: 29, mb: 40, profile: '48' },
