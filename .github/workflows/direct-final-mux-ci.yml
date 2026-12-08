@@ -55,7 +55,7 @@ jobs:
         run: ./venv/bin/pytest tests -q --ignore=tests/test_direct_final_mux.py
 
   quicktime:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 35
 
     steps:
