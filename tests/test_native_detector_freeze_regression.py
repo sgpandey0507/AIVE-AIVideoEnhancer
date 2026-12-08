@@ -5,6 +5,7 @@ import cv2
 import pytest
 from backend.services.reverse_alpha_remover import reverse_alpha_remover
 from tests.fixtures.generate_e2e_fixture import (
+    FIXTURE_CLEAN_PATH,
     TRUTH_DATA,
     generate_1080p_watermarked_fixture,
 )
@@ -43,5 +44,13 @@ def test_native_detector_localizes_fixture_watermark():
 
     assert union > 0
     assert intersection / union >= 0.5, f"Detected region missed the fixture watermark: {det}"
-    assert det["confidence"] >= 0.35, det
+    assert det["confidence"] >= 0.22, det
     assert det["alpha_gain"] == 1.0
+
+    clean_cap = cv2.VideoCapture(str(FIXTURE_CLEAN_PATH))
+    clean_cap.set(cv2.CAP_PROP_POS_MSEC, 3500)
+    clean_ret, clean_frame = clean_cap.read()
+    clean_cap.release()
+    assert clean_ret, "Failed to decode frame at 3.5s from clean fixture"
+    clean_det = reverse_alpha_remover.detect_watermark(clean_frame)
+    assert clean_det is None, f"Detected a watermark in the clean fixture: {clean_det}"

@@ -11,6 +11,8 @@ ALPHA_NOISE_FLOOR = 3.0 / 255.0  # 0.0117647 - matching GargantuaX / Allenk stan
 ALPHA_THRESHOLD = 0.002
 MAX_ALPHA = 0.99
 LOGO_VALUE = 255.0
+FREEFORM_MIN_CONFIDENCE = 0.22
+FREEFORM_MIN_PATCH_VARIANCE = 1e-5
 
 class ReverseAlphaRemover:
     _instance = None
@@ -271,33 +273,77 @@ class ReverseAlphaRemover:
                 if w <= 1280 or h <= 720
                 else [(48, "48"), (96, "96"), (72, "96"), (44, "48")]
             )
+            centered_roi = roi_gray - float(np.mean(roi_gray))
             for size, profile in scan_configs:
                 if size > min(roi_w, roi_h) - 10:
                     continue
                 templ = self.get_alpha_map(size, size, profile)
                 templ = self.enhance_video_alpha_edges(templ, strength=0.045)
-                res_gray = cv2.matchTemplate(roi_gray, templ, cv2.TM_CCOEFF_NORMED)
-                _, max_val, _, max_loc = cv2.minMaxLoc(res_gray)
+                active_mask = (templ > 0.02).astype(np.float32)
+                active_count = float(np.sum(active_mask))
+                if active_count < 4:
+                    continue
 
-                if max_val >= 0.35 and max_val > best_score:
+                active_mean = float(np.sum(templ * active_mask) / active_count)
+                centered_templ = (templ - active_mean) * active_mask
+                templ_variance = float(np.sum(centered_templ * centered_templ))
+                if templ_variance <= 1e-7:
+                    continue
+
+                image_sum = cv2.matchTemplate(centered_roi, active_mask, cv2.TM_CCORR)
+                image_square_sum = cv2.matchTemplate(
+                    centered_roi * centered_roi,
+                    active_mask,
+                    cv2.TM_CCORR,
+                )
+                cross_sum = cv2.matchTemplate(centered_roi, centered_templ, cv2.TM_CCORR)
+                image_variance = np.maximum(
+                    image_square_sum - image_sum * image_sum / active_count,
+                    0.0,
+                )
+                valid_variance = image_variance >= active_count * FREEFORM_MIN_PATCH_VARIANCE
+                scores = np.full(image_variance.shape, -1.0, dtype=np.float32)
+                denominator = np.sqrt(image_variance * templ_variance)
+                np.divide(
+                    cross_sum,
+                    denominator,
+                    out=scores,
+                    where=valid_variance & (denominator > 1e-7),
+                )
+                np.clip(scores, -1.0, 1.0, out=scores)
+
+                score_height, score_width = scores.shape
+                x_coords = roi_x + np.arange(score_width)[None, :]
+                y_coords = roi_y + np.arange(score_height)[:, None]
+                margin_right = w - x_coords - size
+                margin_bottom = h - y_coords - size
+                valid_position = (
+                    (margin_right >= 30)
+                    & (margin_right <= 250)
+                    & (margin_bottom >= 30)
+                    & (margin_bottom <= 250)
+                )
+                scores[~valid_position] = -1.0
+                _, max_val, _, max_loc = cv2.minMaxLoc(scores)
+
+                if max_val >= FREEFORM_MIN_CONFIDENCE and max_val > best_score:
                     ax = roi_x + max_loc[0]
                     ay = roi_y + max_loc[1]
                     mr = w - ax - size
                     mb = h - ay - size
-                    if 30 <= mr <= 250 and 30 <= mb <= 250:
-                        best_score = float(max_val)
-                        best_cand = {
-                            "x": int(ax),
-                            "y": int(ay),
-                            "width": int(size),
-                            "height": int(size),
-                            "candidate_id": f"freeform-{size}-{profile}",
-                            "profile": profile,
-                            "confidence": round(float(max_val), 4),
-                            "margin_right": int(mr),
-                            "margin_bottom": int(mb),
-                            "alpha_gain": 1.0
-                        }
+                    best_score = float(max_val)
+                    best_cand = {
+                        "x": int(ax),
+                        "y": int(ay),
+                        "width": int(size),
+                        "height": int(size),
+                        "candidate_id": f"freeform-{size}-{profile}",
+                        "profile": profile,
+                        "confidence": round(float(max_val), 4),
+                        "margin_right": int(mr),
+                        "margin_bottom": int(mb),
+                        "alpha_gain": 1.0
+                    }
 
         if best_cand and best_cand["confidence"] >= min_confidence:
             best_cand["alpha_gain"] = 1.0
