@@ -2,15 +2,17 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-**AIVE-AIVideoEnhancer** is a **100% local, non-AI** video restoration and enhancement application for watermark restoration, quality enhancement, and deterministic video scaling, built for macOS with Apple Silicon acceleration.
+**AIVE-AIVideoEnhancer** is a local-first video restoration and enhancement application for watermark cleanup, quality enhancement, and deterministic video scaling. It combines local video processing with optional account features.
 
 ---
 
-## Key Highlights & Inviolable Principles
+## Key Highlights
 
-- **100% Offline / Local / Non-AI**:
-  - Requires **NO API keys**, **NO cloud accounts**, **NO internet connection**, **NO tokens**, and **NO credits**.
-  - 0% AI hallucination: Mathematical inverse alpha blending and optical-flow background reconstruction.
+- **Local-first processing**:
+  - The native engine uses FFmpeg on the configured backend host. The Browser WebGPU engine performs frame processing in a supported browser.
+  - The web UI uploads the source video to its configured backend for metadata and previews. When run locally, that backend is on your computer; when hosted remotely, the host receives the upload.
+  - Watermark cleanup uses reverse-alpha reconstruction or classical inpainting. Local ONNX denoising may also be used; processing does not require a Gemini API key.
+  - Account features are deployment-dependent. Real Google sign-in requires internet access and OAuth client configuration. The repository also contains demo sign-in paths; these are not production authentication.
 - **Single-Pass Deterministic Pipeline**:
   - Processing is performed in **ONE single final encode**:
     `Decode -> Reverse-Alpha Restore -> Direct Scaler (Lanczos/Spline36/Bicubic) -> Optional Sharpen -> Single Final Encode + Direct Final Mux`.
@@ -31,7 +33,7 @@
   - Smooth luminance weighting protects diffuse white levels while gracefully expanding specular highlights.
   - Generates HEVC Main10 `yuv420p10le` streams with compliant SMPTE ST 2084 (PQ), BT.2020 primaries/matrix, and static mastering display metadata (`master-display`, `max-cll`).
   - Preset styles: **Bright** (~250 nits, default), **Natural** (~180 nits diffuse white), and **Cinema** (~140 nits). Default target peak luminance is **600 nits**.
-  - Explicitly labeled **"Converted HDR10"** / **"SDR → HDR10 Presentation"** (100% non-AI, single-pass encode).
+  - Explicitly labeled **"Converted HDR10"** / **"SDR → HDR10 Presentation"** (local, single-pass encode).
 - **Aspect-Ratio-Preserving Resolution Policy**:
   - Enforces strictly **even pixel dimensions** ($W \pmod 2 = 0, H \pmod 2 = 0$) across widescreen (16:9), vertical/portrait (9:16), square (1:1), ultrawide (21:9), and custom formats.
   - Built-in resolution targets (720p HD, 1080p Full HD, 1440p QHD, 2160p 4K UHD, 1.5×, 2.0×) powered by high-precision Lanczos / Spline36 resampling.
@@ -39,20 +41,48 @@
   - Hardware encoding: Apple Silicon `h264_videotoolbox`, `hevc_videotoolbox`, and Apple ProRes (`prores_ks`).
   - Calibrated CRF quality tiers (Standard, High, Maximum, Near-Lossless) with clean BT.709 SDR color tagging.
 - **Dual Interface**:
-  - Modern Web GUI with Before/After Split Comparison Slider, Audio Compatibility Badges, and HDR Guard on `http://127.0.0.1:8765`.
+  - Web GUI with Before/After Split Comparison Slider, Audio Compatibility Badges, and HDR Guard on `http://127.0.0.1:8765`.
   - Unified CLI (`./gwr`) with `inspect`, `remove`, and `benchmark` commands.
 
 ---
 
 ## Quick Start
 
-### 1. Web UI Application
-```bash
-./start.sh
-```
-Open **`http://127.0.0.1:8765`** in your browser.
+### macOS
 
-### 2. Command Line Interface (`./gwr`)
+Install Python 3, Node.js/npm, and FFmpeg (for example, `brew install ffmpeg`). From the repository root, run:
+
+```bash
+HOST=127.0.0.1 ./start.command
+```
+
+The launcher creates the Python environment and builds the frontend when needed. It listens only on this computer with the command above. To intentionally expose the server to other devices, set `HOST=0.0.0.0` instead and use an appropriately secured network.
+
+### Windows (PowerShell)
+
+Install Python 3, Node.js/npm, and FFmpeg, and ensure FFmpeg is on `PATH`. Then run:
+
+```powershell
+py -3 -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+.\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
+```
+
+Open **`http://127.0.0.1:8765`** in your browser. The included `start.command` launcher is for macOS; on Windows, the commands above start the backend directly.
+
+### Configuration and network behavior
+
+- Current video-processing code does not call a Gemini API. The Gemini/API settings previously shown in `.env.example` were unused and have been removed.
+- For real Google sign-in, configure `GOOGLE_CLIENT_ID` in the root `.env` and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`. Signing in loads Google Identity Services and contacts Google. The localhost setup can process without a real Google account; hosted deployments may apply account gates.
+- Demo sign-in paths and database-backed quota/subscription endpoints are included for development; they are not production authentication or payment processing.
+- The default UI upload flow sends the video to the configured backend. With the local setup above, the backend is on your computer. If you deploy the backend remotely, source videos are sent to that host.
+- `HOST=127.0.0.1` keeps the server local. Set `HOST=0.0.0.0` only when remote/LAN access is intended.
+
+### Command Line Interface
+
+The examples below use the macOS/Linux `./gwr` wrapper. On Windows, replace `./gwr` with `.\venv\Scripts\python.exe -m backend.cli`.
 
 #### Deep Media & Color Inspection:
 ```bash
@@ -131,7 +161,11 @@ flowchart TD
 
 Run the full automated test and benchmark suite:
 ```bash
-./venv/bin/pytest tests/ -v
+# macOS/Linux
+./venv/bin/python -m pytest tests/ -v
+
+# Windows PowerShell
+.\venv\Scripts\python.exe -m pytest tests\ -v
 ```
 
 ### Verified Test Matrix:
